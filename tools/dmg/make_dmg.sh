@@ -58,7 +58,9 @@ EOF
 plutil -lint "$C/Info.plist" > /dev/null
 
 info "copying the toolchain (the repository's files)"
-(cd "$REPO" && git ls-files -z --cached --others --exclude-standard | rsync -a --from0 --files-from=- ./ "$TC/")
+# docs/ (README screenshots) is for the repository page, not the toolchain.
+(cd "$REPO" && git ls-files -z --cached --others --exclude-standard \
+   | perl -0 -ne 'print unless m{^docs/}' | rsync -a --from0 --files-from=- ./ "$TC/")
 rm -f "$TC/.work.conf"
 
 info "bundling Python and innoextract"

@@ -1,39 +1,113 @@
-# syberia-native
+# Syberia – Remastered for Mac: a native Apple Silicon port with Metal
 
-A toolchain for porting **your own copy** of *Syberia – Remastered* (GOG,
-Windows) so it runs natively on Apple Silicon Macs, with Metal graphics.
+Play your own GOG copy of *Syberia – Remastered* natively on Apple Silicon
+Macs (M1, M2, M3, M4 and later), with Metal graphics, and without Wine,
+CrossOver, Whisky, Parallels or Rosetta.
 
-This repository holds **no game files or game-derived material**: no binaries,
-assets, shaders, metadata, and no decompiled or translated game code. You give
-it your copy at setup time. Everything it extracts or produces goes into a work
-directory outside the repo (default `~/Library/Application Support/SyberiaNative`).
-A pre-commit hook (`tools/check_clean.sh`) refuses commits that contain anything
-that looks like game content.
+This repository is a **toolchain, not the game**. It takes the Windows release
+of the game (Unity 2022.3, IL2CPP, HDRP) and:
+
+- recompiles the game's x86-64 code ahead of time to C, then builds it for
+  arm64;
+- runs it on Unity's own macOS arm64 player;
+- translates every Direct3D 11 shader to Metal, tessellation included;
+- swaps the Windows-only plugins for their Mac builds (FMOD) or for shims.
+
+The result is a self-contained `SyberiaHD.app` in `/Applications`.
+
+<p align="center">
+  <img src="docs/screenshots/01.jpg" width="49%" alt="Syberia – Remastered running natively on an Apple Silicon Mac">
+  <img src="docs/screenshots/02.jpg" width="49%" alt="Syberia – Remastered on macOS with Metal">
+  <img src="docs/screenshots/03.jpg" width="49%" alt="Syberia – Remastered native arm64 macOS port">
+  <img src="docs/screenshots/04.jpg" width="49%" alt="Syberia – Remastered on Apple Silicon">
+</p>
+
+> **No game files are included.** The repository and the installer hold no
+> game binaries, assets, shaders, metadata, or decompiled or translated game
+> code. You give the installer your own copy, and everything it extracts or
+> builds stays on your Mac. A pre-commit hook (`tools/check_clean.sh`) refuses
+> commits that contain anything that looks like game content. Unity and FMOD
+> are also inputs you fetch yourself, under their own licenses.
 
 ## Status
 
-| Stage | What it does | State |
-|---|---|---|
-| 1. Input | Checks and extracts the GOG offline installer, or links to an installed game | **working** |
-| 2. Analysis | Reads the binaries: Unity version, IL2CPP metadata, function map, Win32 imports, plugins, x86-64 instruction census | **working** |
-| 3. Engine | Uses Unity 2022.3.62f2's own macOS arm64 Metal player, from your own Unity install; builds the IL2CPP runtime natively; checks struct layouts | **working** |
-| 4. Code | Translates the game's IL2CPP x86-64 code to arm64 ahead of time | in progress: translator works and the game builds; the ABI bridge, engine icalls and C++ exceptions work; the Mac player loads the game library and runs the game's managed start-up until it reaches runtime functions that aren't bound yet |
-| 5. Shaders | Translates D3D11 shader bytecode to Metal | planned |
-| 6. Assets and plugins | Retargets serialized data; replaces or stubs Windows-only plugins | planned |
-| 7. App | Builds the app in the work directory | started: `tools/make_app.sh` puts it together from the Mac player, the game library and your data |
+The game is playable: graphics, sound, video and saves work, and it opens in
+native macOS fullscreen.
 
-The game cannot be played natively yet. See [PORTING.md](PORTING.md) for the
-design, the numbers it is based on, and the open problems.
+Known issues:
+
+- A few depth-of-field tiles can blur a small strip of the picture (for
+  example where Kate meets the table in the first scene).
+- GOG Galaxy features (achievements, cloud saves, overlay) are not available.
+  Saves are kept locally.
+- The app and the installer are signed ad hoc, not notarized.
+
+[PORTING.md](PORTING.md) has the design, the numbers behind it, and the open
+problems.
 
 ## Requirements
 
-- Apple Silicon Mac, macOS 14 or later, Xcode (for `llvm-objdump` and clang)
-- Homebrew (setup installs `innoextract` if it's missing)
-- About 16 GB of free disk space for the extracted game
-- Your GOG copy: the folder containing `setup_syberia_-_remastered_*.exe` and
-  its `.bin` parts, or an already-installed game folder (one with `SyberiaHD.exe`)
+- A Mac with Apple Silicon (an M-series chip) and macOS 14 Sonoma or later.
+- Xcode command line tools (`xcode-select --install`; the installer offers to
+  install them).
+- About 40 GB of free disk space while installing. The finished app takes
+  about 19 GB, and the installer can delete the rest when it's done.
+- Your copy of **Syberia – Remastered from GOG** (Windows): the folder with
+  `setup_syberia_-_remastered_*.exe` and its `.bin` parts, or an installed
+  game folder (one with `SyberiaHD.exe`).
+- **Unity 2022.3.62f2** with Mac Build Support (IL2CPP). The installer can
+  download it from Unity's servers for you (about 5 GB; you accept the Unity
+  Terms of Service).
+- **FMOD Engine 2.02.21 for Mac** (the `.dmg`). Sign in at
+  [fmod.com/download](https://www.fmod.com/download), accept FMOD's license,
+  and download it. It is free, but not ours to redistribute.
 
-## Installer
+## Install
+
+### With the installer wizard
+
+1. Build the installer disk image from a checkout. This needs Homebrew's
+   `innoextract`, plus a Python environment:
+
+   ```bash
+   git clone https://github.com/VictorMarcinschi/syberia-remastered-native-macos.git
+   cd syberia-remastered-native-macos
+   brew install innoextract
+   python3 -m venv .venv && .venv/bin/pip install iced-x86 UnityPy lz4
+   tools/dmg/make_dmg.sh
+   ```
+
+2. Open `dist/Syberia-Native-Installer.dmg` and run **Syberia Native
+   Installer**. Because the wizard is not notarized, the first time macOS asks
+   you to allow it in System Settings > Privacy & Security.
+3. Follow the wizard:
+   1. It checks your Mac.
+   2. You choose your GOG folder and the FMOD `.dmg`.
+   3. It builds and installs the app, which takes about 40 minutes.
+4. Start **SyberiaHD** from `/Applications` or Launchpad.
+
+### From the terminal
+
+The same install runs without the wizard:
+
+```bash
+tools/install.sh --check
+tools/install.sh --game "/path/to/Syberia Remastered" --fmod ~/Downloads/fmodstudioapi20221mac-installer.dmg
+```
+
+If an install fails or is cancelled, running it again continues from the
+step it stopped at. `tools/install.sh --help` lists the options.
+
+## Legal
+
+This is an unofficial fan project. It is not affiliated with, endorsed by or
+supported by Microids, Virtuallyz Gaming, GOG, Unity Technologies or Firelight
+Technologies. *Syberia* is a trademark of its owners; the screenshots show
+their game, running through this port. You need a legally obtained copy of
+the game. The code in this repository is under the [MIT License](LICENSE);
+the game, Unity and FMOD stay under their own licenses.
+
+## How the installer works
 
 `tools/dmg/make_dmg.sh` builds `dist/Syberia-Native-Installer.dmg` (about
 30 MB). It holds a wizard app, this repository's scripts, a relocatable Python
@@ -77,7 +151,7 @@ makes the app self-contained: the data, the DLL and FMOD are copied in (APFS
 clones, so no extra space on the same volume) instead of linked to the work
 directory.
 
-## Usage, step by step
+## Building stage by stage
 
 ```bash
 ./setup.sh "/path/to/Syberia Remastered"
@@ -108,7 +182,7 @@ builds the IL2CPP runtime for arm64 with Unity's own toolchain (about 30 s).
 The third confirms the runtime's structs have the same layout on Windows x64
 and macOS arm64.
 
-For stage 4 (needs `brew install lld` and the Python environment), run:
+For stage 4 (needs the Python environment), run:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install iced-x86
