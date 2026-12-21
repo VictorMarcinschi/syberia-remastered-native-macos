@@ -64,39 +64,41 @@ problems.
 
 ## Install
 
-### With the installer wizard
+### With the installer (recommended)
 
-1. Build the installer disk image from a checkout. This needs Homebrew's
-   `innoextract`, plus a Python environment:
-
-   ```bash
-   git clone https://github.com/VictorMarcinschi/syberia-remastered-native-macos.git
-   cd syberia-remastered-native-macos
-   brew install innoextract
-   python3 -m venv .venv && .venv/bin/pip install iced-x86 UnityPy lz4
-   tools/dmg/make_dmg.sh
-   ```
-
-2. Open `dist/Syberia-Native-Installer.dmg` and run **Syberia Native
-   Installer**. Because the wizard is not notarized, the first time macOS asks
-   you to allow it in System Settings > Privacy & Security.
+1. Download **`Syberia-Native-Installer.dmg`** from the
+   [latest release](https://github.com/VictorMarcinschi/syberia-remastered-native-macos/releases/latest)
+   and open it.
+2. Double-click **Syberia Native Installer**. It is not notarized, so the
+   first time macOS asks you to allow it: open System Settings > Privacy &
+   Security and click **Open Anyway**.
 3. Follow the wizard:
    1. It checks your Mac.
    2. You choose your GOG folder and the FMOD `.dmg`.
    3. It builds and installs the app, which takes about 40 minutes.
+
+   If the build stops, running the installer again continues from the step
+   that failed.
 4. Start **SyberiaHD** from `/Applications` or Launchpad.
 
-### From the terminal
+### From a checkout
 
-The same install runs without the wizard:
+You can also install without the disk image. You need Homebrew's
+`innoextract` and a Python environment:
 
 ```bash
+git clone https://github.com/VictorMarcinschi/syberia-remastered-native-macos.git
+cd syberia-remastered-native-macos
+brew install innoextract
+python3 -m venv .venv && .venv/bin/pip install iced-x86 UnityPy lz4
 tools/install.sh --check
 tools/install.sh --game "/path/to/Syberia Remastered" --fmod ~/Downloads/fmodstudioapi20221mac-installer.dmg
 ```
 
 If an install fails or is cancelled, running it again continues from the
-step it stopped at. `tools/install.sh --help` lists the options.
+step it stopped at. `tools/install.sh --help` lists the options. To build the
+installer disk image yourself, run `tools/dmg/make_dmg.sh` in the same
+checkout; it writes `dist/Syberia-Native-Installer.dmg`.
 
 ## Legal
 
