@@ -163,12 +163,17 @@ METAL_MAGIC = 0xF00DCAFE
 METAL_ENTRY = "xlatMtlMain"
 
 
-def metal_code(source: str, stereo_instancing: bool = False) -> bytes:
+def metal_code(source: str, stereo_instancing: bool = False, tess: tuple = (0, 0, 0, 0, 0)) -> bytes:
     # The words after the magic and the name offset are the same in every
     # Metal program Unity 2022.3 built that we have seen (the Editor's own
     # resources): 6, 60, five zeros, a feature word (39 for stereo instancing
-    # variants, else 37), -1, 0.
-    hdr = struct.pack("<II2I5Ii2I", METAL_MAGIC, 48, 6, 60, 0, 0, 0, 0, 0,
+    # variants, else 37), -1, 0. The five words are tessellation state, which
+    # the player reads for a vertex program that also holds a hull kernel
+    # (patchKernel): the partition mode, the output winding, the maximum factor
+    # and the patches per thread group (what HLSLcc's OnTessellationInfo
+    # reports), then the number of buffer slots before the kernel's own
+    # control point / tess factor / patch info buffers (OnTessellationKernelInfo).
+    hdr = struct.pack("<II2I5Ii2I", METAL_MAGIC, 48, 6, 60, *tess,
                       39 if stereo_instancing else 37, 0xFFFFFFFF, 0)
     assert len(hdr) == 48
     return hdr + METAL_ENTRY.encode() + b"\0" + source.encode("utf8")

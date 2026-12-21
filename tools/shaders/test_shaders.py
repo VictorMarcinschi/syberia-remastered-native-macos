@@ -141,14 +141,40 @@ fs = ms.unity_conventions(fs, "ps")
 check("function_constant(1)" in fs and "(rp_output_remap_mask >> 4) & 0xF" in fs and "color(rp_output_remap_1)" in fs,
       "output remap through function constant 1")
 
-# a pass with tessellation has no Metal path as a whole, not just its hull/domain stages
+# a pass with a geometry stage has no Metal path as a whole; tessellation does
 plain = {s: {"m_PlayerSubPrograms": [[]]} for s in ms.STAGES}
 plain["progVertex"]["m_PlayerSubPrograms"] = [[{"m_GpuProgramType": ub.DX11_VS[0]}]]
 plain["progFragment"]["m_PlayerSubPrograms"] = [[{"m_GpuProgramType": ub.DX11_PS[0]}]]
-check(not ms._no_metal_path(plain), "vertex + fragment pass converts")
+check(not ms._no_metal_path(plain) and not ms._tessellated(plain), "vertex + fragment pass converts")
 tess = {s: dict(v) for s, v in plain.items()}
-tess["progHull"] = {"m_PlayerSubPrograms": [[{"m_GpuProgramType": 21}]]}
-check(ms._no_metal_path(tess), "tessellation pass is dropped whole")
+tess["progHull"] = {"m_PlayerSubPrograms": [[{"m_GpuProgramType": ub.DX11_HS}]]}
+tess["progDomain"] = {"m_PlayerSubPrograms": [[{"m_GpuProgramType": ub.DX11_DS}]]}
+check(not ms._no_metal_path(tess) and ms._tessellated(tess), "tessellation pass converts (merged)")
+geo = {s: dict(v) for s, v in plain.items()}
+geo["progGeometry"] = {"m_PlayerSubPrograms": [[{"m_GpuProgramType": ub.DX11_GS[1]}]]}
+check(ms._no_metal_path(geo), "geometry pass is dropped whole")
+
+# tessellation variants pair up when they agree on the keywords both stages know:
+# keyword 7 is only the domain's, so vertex variant {1} pairs with domain {1} and {1, 7}
+def _sp(kw):
+    return {"m_KeywordIndices": kw, "m_BlobIndex": 0}
+tp = {"progVertex": ([1], [[], [1]]), "progHull": ([1], [[], [1]]), "progDomain": ([1, 7], [[1], [1, 7], [7]])}
+tp = {s: {"m_SerializedKeywordStateMask": mask, "m_PlayerSubPrograms": [[_sp(k) for k in kws]],
+          "m_ParameterBlobIndices": [[0] * len(kws)], "m_CommonParameters": None} for s, (mask, kws) in tp.items()}
+_orig = ub.params_from_tree
+ub.params_from_tree = lambda tree, names: ub.Params([], [])
+combos = ms._tess_combos(tp, {}, [])
+ub.params_from_tree = _orig
+got = sorted((sorted(v[0]), sorted(h[0]), sorted(d[0])) for v, h, d in combos)
+check(got == [([], [], [7]), ([1], [1], [1]), ([1], [1], [1, 7])], f"tessellation variant pairing: {got}")
+
+# the tessellation words of the Metal program header, and HLSLcc's scalar control point swizzle
+code = ub.metal_code("x", tess=(2, 1, 64, 10, 3))
+check(struct.unpack_from("<10I", code)[4:10] == (2, 1, 64, 10, 3, 37), "tessellation header words")
+cp = ("struct Mtl_ControlPointIn\n{\n    float4 A [[ attribute(5) ]] ;\n    uint ID [[ attribute(6) ]] ;\n};\n"
+      "x = input.cp[0].ID.x + input.cp[1].A.x; y = input.cp[2].ID.xy;")
+fixed = ms._scalar_control_points(cp)
+check("input.cp[0].ID + input.cp[1].A.x" in fixed and "cp[2].ID.xy" in fixed, "scalar control point swizzle: " + fixed)
 
 # a compute shader whose kernels were stripped still gets a Metal variant naming them
 class _NoTranslator:

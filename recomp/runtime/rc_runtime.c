@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <pthread.h>
+#include <dlfcn.h>
 
 u8 *g_img;
 u64 g_img_size;
@@ -201,6 +202,15 @@ int rc_host_stub_lookup(u64 stub, rc_stub_fn *fn, void **data) {
     return 1;
 }
 
+// Code in a native plugin library the runtime bridges (FMOD's).
+static int plugin_code(const void *p) {
+    Dl_info di;
+    if (!dladdr(p, &di) || !di.dli_fname) return 0;
+    const char *base = strrchr(di.dli_fname, '/');
+    base = base ? base + 1 : di.dli_fname;
+    return !strncmp(base, "libfmod", 7);
+}
+
 static int host_call(Ctx *c, u64 target) {
     u8 *p = (u8 *)(uintptr_t)target;
     if (p >= g_host_stubs && p < g_host_stubs + MAX_HOST_STUBS) {
@@ -221,6 +231,17 @@ static int host_call(Ctx *c, u64 target) {
             fatal_exit(70);
         }
         g_import_impl[id](c);
+        c->r[4] += 8;   // emulate the callee's `ret`
+        return 0;
+    }
+    // A function pointer a native plugin handed the game in a structure, such
+    // as FMOD's DSP_STATE.functions (getuserdata, getsamplerate, ...), which a
+    // DSP callback reads and calls: all of those take integers and pointers,
+    // so the six Windows argument slots go to x0-x5 as they are.
+    if (plugin_code(p)) {
+        typedef u64 (*fn6)(u64, u64, u64, u64, u64, u64);
+        u64 sp = c->r[4];   // the return address; the stack arguments are above the shadow space
+        c->r[0] = ((fn6)(uintptr_t)target)(c->r[1], c->r[2], c->r[8], c->r[9], R64(sp + 0x28), R64(sp + 0x30));
         c->r[4] += 8;   // emulate the callee's `ret`
         return 0;
     }

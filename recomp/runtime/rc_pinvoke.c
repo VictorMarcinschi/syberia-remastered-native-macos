@@ -1081,6 +1081,109 @@ static void s_fmod_load_plugin(Ctx *c, void *fn) {
     c->r[0] = 0;   // FMOD_OK
 }
 
+// FMOD calls that take callbacks inside a structure. A delegate passed as an
+// argument becomes a host trampoline in the generated thunk, but one in a
+// field (FMOD for Unity's DSP_DESCRIPTION.read, which the game's lip sync uses
+// to capture a voice) reaches FMOD as the reverse P/Invoke wrapper's address in
+// the Windows image, and FMOD's mixer thread then jumps into x86-64 code. So
+// the structure is copied with those fields swapped for trampolines. The
+// layouts are FMOD's C ones (fmod_dsp.h, fmod.h, fmod_studio_common.h),
+// identical for Windows x64 and macOS arm64: ints and pointers only. A copy is
+// made only when a field points into the game, and kept: FMOD may hold on to it
+// (a DSP description, a nonblocking sound's callbacks). Identical copies are
+// shared (the lip sync creates the same DSP for every line).
+typedef struct {
+    const char *entry;
+    int arg;                       // which argument points at the structure
+    unsigned size;
+    unsigned short fields[12];     // offsets of callback fields, 0-terminated
+    unsigned short float_field;    // a callback with a float argument (no trampoline fits), or 0
+} FmodCallbackStruct;
+static const FmodCallbackStruct fmod_callback_structs[] = {
+    // FMOD_DSP_DESCRIPTION: create release reset read process setposition, the
+    // parameter get/set callbacks, shouldiprocess, sys_register/deregister/mix
+    {"FMOD5_System_CreateDSP", 1, 216, {48, 56, 64, 72, 80, 88, 120, 128, 136, 144, 152, 160}, 112},
+    {"FMOD5_System_RegisterDSP", 1, 216, {48, 56, 64, 72, 80, 88, 120, 128, 136, 144, 152, 160}, 112},
+    // FMOD_CREATESOUNDEXINFO: pcmread pcmsetpos nonblock, user file callbacks
+    {"FMOD5_System_CreateSound", 3, 224, {56, 64, 72, 120, 128, 136, 144, 152, 160}, 0},
+    {"FMOD5_System_CreateStream", 3, 224, {56, 64, 72, 120, 128, 136, 144, 152, 160}, 0},
+    // FMOD_STUDIO_BANK_INFO: open close read seek
+    {"FMOD_Studio_System_LoadBankCustom", 1, 56, {24, 32, 40, 48}, 0},
+};
+// the DSP description's callbacks after offset 160 (DSP only)
+static const unsigned short fmod_dsp_more[] = {168, 176, 192, 200, 208, 0};
+
+typedef struct { const FmodCallbackStruct *s; rc_pinvoke_thunk thunk; void *fn; } FmodCallbackCall;
+
+static int fmod_fix_field(u8 *copy, unsigned off) {
+    u64 v;
+    memcpy(&v, copy + off, 8);
+    if (!v || !rc_is_guest_code(v)) return 0;
+    v = rc_tramp_for(v);
+    memcpy(copy + off, &v, 8);
+    return 1;
+}
+
+static void s_fmod_callback_struct(Ctx *c, void *data) {
+    const FmodCallbackCall *k = data;
+    static const int reg[4] = {1, 2, 8, 9};
+    u8 *p = (u8 *)(uintptr_t)arg(c, k->s->arg);
+    int guest = 0;
+    if (p) {
+        for (int i = 0; i < 12 && k->s->fields[i]; i++) {
+            u64 v; memcpy(&v, p + k->s->fields[i], 8);
+            guest |= v && rc_is_guest_code(v);
+        }
+        if (k->s->size == 216)
+            for (int i = 0; fmod_dsp_more[i]; i++) {
+                u64 v; memcpy(&v, p + fmod_dsp_more[i], 8);
+                guest |= v && rc_is_guest_code(v);
+            }
+    }
+    if (guest) {
+        u8 *copy = malloc(k->s->size);
+        memcpy(copy, p, k->s->size);
+        // the same structure as before: hand out the earlier copy
+        static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+        static struct { const u8 *orig; unsigned size; u8 *fixed; } seen[64];
+        static int nseen;
+        pthread_mutex_lock(&lock);
+        for (int i = 0; i < nseen; i++)
+            if (seen[i].size == k->s->size && !memcmp(seen[i].orig, copy, k->s->size)) {
+                free(copy);
+                copy = seen[i].fixed;
+                pthread_mutex_unlock(&lock);
+                goto pass;
+            }
+        pthread_mutex_unlock(&lock);
+        int n = 0;
+        for (int i = 0; i < 12 && k->s->fields[i]; i++) n += fmod_fix_field(copy, k->s->fields[i]);
+        if (k->s->size == 216)
+            for (int i = 0; fmod_dsp_more[i]; i++) n += fmod_fix_field(copy, fmod_dsp_more[i]);
+        if (k->s->float_field) {
+            u64 v; memcpy(&v, copy + k->s->float_field, 8);
+            if (v && rc_is_guest_code(v)) {
+                fprintf(stderr, "recomp: warning: %s: a callback with a float argument (offset %u) is not bridged; "
+                        "left out\n", k->s->entry, k->s->float_field);
+                v = 0; memcpy(copy + k->s->float_field, &v, 8);
+            }
+        }
+        if (verbose()) fprintf(stderr, "recomp: %s: %d callbacks in the structure bridged\n", k->s->entry, n);
+        pthread_mutex_lock(&lock);
+        if (nseen < 64) {
+            u8 *orig = malloc(k->s->size);
+            memcpy(orig, p, k->s->size);
+            seen[nseen].orig = orig; seen[nseen].size = k->s->size; seen[nseen].fixed = copy; nseen++;
+        }
+        pthread_mutex_unlock(&lock);
+    pass:
+        // the thunk reads the argument where the guest put it
+        if (k->s->arg < 4) c->r[reg[k->s->arg]] = (u64)(uintptr_t)copy;
+        else W64(c->r[4] + 8 + 8 * (u64)k->s->arg, (u64)(uintptr_t)copy);
+    }
+    k->thunk(c, k->fn);
+}
+
 // A guest-callable stub for a plugin function from its Mac build, or 0 (no
 // such library or entry point, or no thunk): the native resolver takes it then.
 u64 rc_pinvoke_plugin(const char *module, const char *entry) {
@@ -1092,6 +1195,12 @@ u64 rc_pinvoke_plugin(const char *module, const char *entry) {
     void *fn = dlsym(h, entry);
     rc_pinvoke_thunk t = fn ? pinvoke_thunk(entry) : NULL;
     if (fn && !strcmp(entry, "FMOD5_System_LoadPlugin")) t = s_fmod_load_plugin;
+    for (size_t i = 0; t && i < sizeof fmod_callback_structs / sizeof *fmod_callback_structs; i++)
+        if (!strcmp(entry, fmod_callback_structs[i].entry)) {
+            FmodCallbackCall *k = malloc(sizeof *k);
+            *k = (FmodCallbackCall){&fmod_callback_structs[i], t, fn};
+            return rc_host_stub(s_fmod_callback_struct, k);
+        }
     if (verbose() && !t)
         fprintf(stderr, "recomp: plugin %s!%s: %s\n", key, entry, fn ? "no thunk (recomp/pinvokes.py)" : "no such entry point");
     return t ? rc_host_stub(t, fn) : 0;

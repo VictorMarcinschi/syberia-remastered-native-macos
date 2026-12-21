@@ -4,6 +4,8 @@
 //   hlslcc_tool -s ...                           same, reading paths from stdin
 //   hlslcc_tool -b ...                           programs on stdin, each a u32 length
 //                                                then the bytes; "file" is the index
+//   hlslcc_tool -c ...                           tessellation chains on stdin: a u32
+//                                                count, then that many programs as for -b
 //
 // For each input it prints {"file", "ok", "source", "events"[, "error"]}:
 // "events" lists HLSLcc's reflection callbacks in the order they came (constant
@@ -125,14 +127,44 @@ static bool translate(const std::string &name, const std::string &dxbc, unsigned
     return ok != 0;
 }
 
+// A tessellation chain: vertex, hull and domain programs translated in that
+// order with HLSLCC_FLAG_METAL_TESSELLATION and one GLSLCrossDependencyData, the
+// way HLSLcc expects (the hull kernel calls the vertex function and shares its
+// binding slots; the domain function reuses the hull's control point structs).
+// Prints one line: {"file", "ok", "stages":[{"ok","source","events","error"}...]}.
+static bool translate_chain(const std::string &name, const std::vector<std::string> &dxbc, unsigned flags) {
+    GlExtensions ext = {};
+    GLSLCrossDependencyData deps;
+    HLSLccSamplerPrecisionInfo prec;
+    bool all = true;
+    std::ostringstream stages;
+    for (size_t i = 0; i < dxbc.size(); i++) {
+        Collect r;
+        GLSLShader out;
+        int ok = all && TranslateHLSLFromMem(dxbc[i].data(), flags | HLSLCC_FLAG_METAL_TESSELLATION, LANG_METAL, &ext, &deps,
+                                             prec, r, &out);
+        if (r.diag.find("error: ") != std::string::npos) ok = 0;
+        if (i) stages << ",";
+        stages << "{\"ok\":" << (ok ? "true" : "false");
+        if (!r.diag.empty()) stages << ",\"error\":\"" << esc(r.diag) << "\"";
+        if (ok) stages << ",\"source\":\"" << esc(out.sourceCode) << "\"";
+        stages << ",\"events\":[" << r.ev.str() << "]}";
+        all = all && ok;
+    }
+    std::cout << "{\"file\":\"" << esc(name) << "\",\"ok\":" << (all ? "true" : "false") << ",\"stages\":[" << stages.str() << "]}\n";
+    std::cout.flush();
+    return all;
+}
+
 int main(int argc, char **argv) {
     unsigned int flags = 0;
-    bool from_stdin = false, binary = false;
+    bool from_stdin = false, binary = false, chain = false;
     std::vector<std::string> files;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-f") && i + 1 < argc) flags = (unsigned)strtoul(argv[++i], nullptr, 0);
         else if (!strcmp(argv[i], "-s")) from_stdin = true;
         else if (!strcmp(argv[i], "-b")) binary = true;
+        else if (!strcmp(argv[i], "-c")) binary = chain = true;
         else files.push_back(argv[i]);
     }
     int bad = 0;
@@ -141,6 +173,17 @@ int main(int argc, char **argv) {
         for (unsigned long index = 0;; index++) {
             uint32_t n;
             if (fread(&n, 4, 1, stdin) != 1) break;
+            if (chain) {    // a count, then that many programs
+                std::vector<std::string> progs(n);
+                for (auto &p : progs) {
+                    uint32_t m;
+                    if (fread(&m, 4, 1, stdin) != 1) { fprintf(stderr, "truncated input\n"); return 2; }
+                    p.assign(m, '\0');
+                    if (m && fread(&p[0], 1, m, stdin) != m) { fprintf(stderr, "truncated input\n"); return 2; }
+                }
+                if (!translate_chain(std::to_string(index), progs, flags)) bad++;
+                continue;
+            }
             std::string dxbc(n, '\0');
             if (n && fread(&dxbc[0], 1, n, stdin) != n) { fprintf(stderr, "truncated input\n"); return 2; }
             if (!translate(std::to_string(index), dxbc, flags)) bad++;

@@ -212,7 +212,7 @@ def main() -> int:
               f"{fstats.dropped} dropped{', graphics APIs set to Metal' if settings else ''} "
               f"({time.time() - t0:.0f}s)", flush=True)
     manifest["errors"] = dict(sorted(total.errors.items(), key=lambda kv: -kv[1]))
-    print(f"shaders: {total.programs} programs, {total.failed} not converted, {total.dropped} in geometry/tessellation passes "
+    print(f"shaders: {total.programs} programs, {total.failed} not converted, {total.dropped} in geometry passes "
           f"dropped; HLSLcc cache {tr.hits} hits, {tr.misses} new ({time.time() - t_start:.0f}s)")
     for k, v in list(manifest["errors"].items())[:10]:
         print(f"  {v:6}  {k}")

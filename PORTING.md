@@ -694,11 +694,17 @@ Notes for stage 4:
      into its next .pdata chunk. That is right for translation, but the
      binder's neighbourhood pass compares whole functions' call sequences,
      so it now walks through the chunks (`walk_through_chunks`): the map
-     again has every binding the tested one had, plus 7 zlib and brotli
-     functions. Found by the first clean install (`tools/install.sh`),
+     again has every binding the tested one had. Found by the first clean
+     install (`tools/install.sh`),
      which also binds a second time once the build has dumped the internal
      calls and named the C runtime's math functions, since both anchor the
      binding and don't exist yet on its first run.
+     zlib and brotli are never bound (`FOREIGN_LAYOUT_SOURCES`, the
+     functions of their compile units in the probe's dSYM): zlib's
+     `z_stream` has `unsigned long` fields, 4 bytes on Windows and 8 on
+     macOS, so a native `inflate` would read a Windows stream's pointers
+     from the wrong offsets. The tested build had 16 brotli functions bound
+     (unused so far); the clean install's walk also found 7 zlib ones.
    - a host-to-guest call (`rc_call_guest`, `rc_invoke`) restores the guest's
      callee-saved registers (rbx, rbp, rsi, rdi, r12-r15, xmm6-15) as well as
      rsp when it ends. A guest callee restores them itself on return, but not
@@ -828,18 +834,39 @@ the originals.
       graphics API, in place of D3D12 and D3D11. `SelectRenderingApi` picks
       the window's renderer from that list, so with Direct3D only the
       window's view gets no `CAMetalLayer`.
+- [x] Tessellation (the tree trunks' `BotD_Graph_Lit_Tessellation` and the
+      river's `SG_WaterRiver01`, 394 programs in `sharedassets6`). Unity's
+      Metal player runs a tessellated pass from one vertex program whose
+      library holds both a compute kernel named `patchKernel` (vertex + hull
+      shader, writing control points and tessellation factors) and a
+      `[[patch]]` vertex function `xlatMtlMain` (the domain shader); it reads
+      the partition mode, winding, maximum factor, patches per thread group
+      and the number of buffer slots before the kernel's own buffers from the
+      program header, and draws with `drawPatches`. HLSLcc makes exactly those
+      pieces when the three stages are translated in order with
+      `HLSLCC_FLAG_METAL_TESSELLATION` and one `GLSLCrossDependencyData`
+      (`hlslcc_tool -c`); the sources are concatenated (`TessJob`,
+      `finish_tess`). Each stage keeps only the keywords it uses, so a vertex
+      variant pairs with every hull and domain variant that agrees with it on
+      the keywords both know (`_tess_combos`; the domain alone knows
+      `_TESSELLATION_PHONG`), and each pairing becomes a vertex subprogram with
+      the union of the keywords. The pass loses its hull and domain programs
+      and their `m_ProgramMask` bits. Before this the passes were dropped and
+      Unity drew the trees and the river with its magenta error shader.
 - [ ] Not converted:
-  - passes with geometry or tessellation stages, as a whole (Metal has no
-    geometry stage, and Unity runs tessellation as compute). Their vertex
-    shaders feed the next stage and have no clip-space position, so they
-    can't be kept alone. Unity then finds the subshader unsupported and
-    falls back;
+  - passes with a geometry stage, as a whole (Metal has no geometry stage).
+    Their vertex shaders feed the next stage and have no clip-space
+    position, so they can't be kept alone. Unity then finds the subshader
+    unsupported and falls back (none in this game);
   - a float array with a scalar packed into its last register (the Graphy
     FPS overlay);
   - one compute kernel using texture atomics.
-- [x] The whole game: 529,133 programs and kernels in 26 data files; 7 not
-      converted (below), 559 dropped in geometry/tessellation passes. All
-      13,200 distinct Metal sources compile with the Metal framework.
+- [x] The whole game: 529,527 programs and kernels in 26 data files; 7 not
+      converted (below), 3 dropped in geometry passes (`unity_builtin_extra`,
+      never drawn). Before tessellation was converted, all 13,200 distinct
+      Metal sources compiled with the Metal framework; since then the 95
+      combined tessellation programs and all 1,468 distinct programs of
+      `sharedassets6` (the file that holds both tessellated shaders) do too.
 - [ ] HLSLcc is slow on large HDRP programs: about 0.2 s each, in
       `PruneTempRegisters`. The first full conversion takes a while; the
       cache makes reruns quick.
@@ -861,7 +888,17 @@ the originals.
       host trampolines into the guest function. Three functions whose
       callbacks take floats or more than six arguments are left out (custom
       3D rolloff and command replay), so they throw instead of being called
-      wrongly. Tested with a stand-in plugin (`recomp/tests/plugin_lib.c`):
+      wrongly. Callbacks inside a structure are bridged too, by a copy with
+      the fields swapped for trampolines (`s_fmod_callback_struct`, FMOD's
+      C layouts, the same on both platforms): `DSP_DESCRIPTION`
+      (`createDSP`, `registerDSP`), `CREATESOUNDEXINFO` (`createSound`,
+      `createStream`) and `STUDIO_BANK_INFO` (`loadBankCustom`). The game's
+      lip sync creates a capture DSP whose `read` callback FMOD's mixer
+      thread called at the x86-64 address in the image (a crash at Kate's
+      first spoken line); the callback in turn calls FMOD's
+      `DSP_STATE.functions` (`getuserdata` and the like), native pointers
+      that translated code now calls directly when they are in an FMOD
+      library (integer and pointer arguments only). Tested with a stand-in plugin (`recomp/tests/plugin_lib.c`):
       floats in xmm and on the stack, an 8-byte struct by value, a callback,
       a float return. Run against the real FMOD 2.02.21: all 583 FMOD
       entry points the game declares are exported by the two libraries,

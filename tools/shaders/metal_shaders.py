@@ -92,6 +92,41 @@ class Translator:
                         self.cache[k] = r
         return [self.cache[k] for k in keys]
 
+    def _run_chains(self, chains: list) -> list:
+        out = [None] * len(chains)
+        start = 0
+        while start < len(chains):
+            data = b"".join(struct.pack("<I", len(c)) + b"".join(struct.pack("<I", len(b)) + b for b in c)
+                            for c in chains[start:])
+            p = subprocess.run([self.tool, "-c", "-f", str(self.flags)], input=data, capture_output=True)
+            got = 0
+            for line in p.stdout.splitlines():
+                j = json.loads(line)
+                out[start + int(j["file"])] = j
+                got += 1
+            if got == len(chains) - start:
+                break
+            out[start + got] = {"ok": False, "stages": [], "error": f"hlslcc crashed (status {p.returncode})"}
+            start += got + 1
+        return out
+
+    def run_chains(self, chains: list) -> list:
+        """Tessellation chains (vertex, hull, domain DXBC) -> hlslcc_tool -c results."""
+        keys = [hashlib.sha1(b"chain" + b"".join(struct.pack("<I", len(b)) + b for b in c)).digest() for c in chains]
+        todo = {}
+        for k, c in zip(keys, chains):
+            if k not in self.cache and k not in todo:
+                todo[k] = c
+        if todo:
+            items = list(todo.items())
+            n = max(1, min(self.workers, len(items) // 4 or 1))
+            parts = [items[i::n] for i in range(n)]
+            with ThreadPoolExecutor(n) as ex:
+                for part, res in zip(parts, ex.map(lambda c: self._run_chains([b for _, b in c]), parts)):
+                    for (k, _), r in zip(part, res):
+                        self.cache[k] = r
+        return [self.cache[k] for k in keys]
+
 
 # ---- constant buffer layout -------------------------------------------------------
 
@@ -297,6 +332,32 @@ class Job:
         self.semantics = dxbc.input_semantics(code)
 
 
+@dataclass
+class TessJob:
+    """A tessellated pass's vertex, hull and domain programs, which become one
+    Metal vertex program: HLSLcc turns the vertex shader into a function the
+    hull kernel (patchKernel, a compute kernel) calls, and the domain shader
+    into the post-tessellation vertex function (xlatMtlMain). The Unity player
+    finds both in the vertex program's library and runs the kernel before
+    drawing patches; the pass keeps no hull or domain programs on Metal."""
+    stages: list            # [vs Job, hs Job, ds Job]
+
+    def prepare(self):
+        # The cross-compiled source declares each constant buffer once (in the
+        # vertex part), so every stage gets the members any stage uses.
+        allp = ub.Params([], [])
+        for j in self.stages:
+            allp = ub.merge(allp, ub.Params(j.params.cbuffers, []))
+        full = {cb.name: cb for cb in allp.cbuffers}
+        for j in self.stages:
+            j.params = ub.Params([full[cb.name] for cb in j.params.cbuffers], j.params.bindings)
+            j.prepare()
+
+    @property
+    def containers(self):
+        return [j.container for j in self.stages]
+
+
 def channel_of(semantic: str, index: int):
     """Input semantic -> Unity vertex channel (ShaderChannel)."""
     sem = semantic.upper()
@@ -321,7 +382,60 @@ def _metal_type(t: int) -> int:
     return 1 if t == 2 else t     # HLSLcc declares bools as int
 
 
-def finish(job: Job, res: dict) -> tuple:
+def _scalar_control_points(src: str) -> str:
+    """HLSLcc reads scalar control point members in the domain shader with a
+    swizzle (input.cp[0].CUSTOM_INSTANCE_ID0.x, a uint): drop the swizzle."""
+    span = _struct_span(src, "Mtl_ControlPointIn")
+    if span is None:
+        return src
+    for m in re.finditer(r"^\s*(?:float|half|int|uint|bool)\s+(\w+)\s*\[\[", src[span[0]:span[1]], re.M):
+        src = re.sub(r"(\bcp\[[^\]]+\]\." + re.escape(m.group(1)) + r")\.x\b", r"\1", src)
+    return src
+
+
+def finish_tess(tj: TessJob, res: dict) -> tuple:
+    """hlslcc_tool -c result -> (Metal Program, Metal Params) for the vertex slot."""
+    if not res.get("ok"):
+        bad = [s.get("error", "") for s in res.get("stages", []) if not s.get("ok")]
+        raise ConvertError("hlslcc (tessellation): " + ((bad[0] if bad else "") or res.get("error") or "failed").strip())
+    vs, hs, ds = tj.stages
+    src = _scalar_control_points("".join(st["source"] for st in res["stages"]))
+    events, seen = [], set()
+    for k, st in enumerate(res["stages"]):
+        for e in st["events"]:
+            if e["e"] == "input" and k:
+                continue        # the domain's control point inputs are not vertex channels
+            key = (e["e"], e.get("name"), e.get("index"))
+            if e["e"] in ("cbbind", "texture", "buffer") and key in seen:
+                continue
+            seen.add(key)
+            events.append(e)
+    tess = [e for e in events if e["e"] == "tess"]
+    kern = [e for e in events if e["e"] == "tesskernel"]
+    if len(tess) != 1 or len(kern) != 1:
+        raise ConvertError("tessellation: no tessellation info from HLSLcc")
+    layouts, names = [], set()
+    for j in tj.stages:
+        for L in j.layouts:
+            if L.name not in names:
+                names.add(L.name)
+                layouts.append(L)
+    params = ub.merge(ub.Params([], []), ds.params)
+    params = ub.merge(params, hs.params)
+    params = ub.merge(params, vs.params)
+    kws = list(vs.program.keywords)
+    kws += [k for j in (hs, ds) for k in j.program.keywords if k not in kws]
+    prog = ub.Program(vs.program.gpu_type, vs.program.stats, kws, vs.program.code, vs.program.source_map,
+                      vs.program.channels, vs.program.version)
+    job = Job(prog, params, "vs", b"", layouts, vs.semantics)
+    t = tess[0]
+    info = (t["partition"], t["winding"], t["maxfactor"], t["patches"], kern[0]["buffers"])
+    if min(info[:4]) < 0:
+        raise ConvertError(f"tessellation: unsupported mode {info}")
+    return finish(job, {"ok": True, "source": src, "events": events}, info)
+
+
+def finish(job: Job, res: dict, tess: tuple = (0, 0, 0, 0, 0)) -> tuple:
     """HLSLcc result -> (Metal Program, Metal Params)."""
     if not res.get("ok"):
         raise ConvertError("hlslcc: " + (res.get("error") or "failed").strip())
@@ -400,7 +514,7 @@ def finish(job: Job, res: dict) -> tuple:
             channels.append((source, 13 + attr[source]))
     gpu = ub.METAL_VS if job.stage == "vs" else ub.METAL_FS
     stereo = "STEREO_INSTANCING_ON" in job.program.keywords
-    prog = ub.Program(gpu, (0, 0, 0, 0), list(job.program.keywords), ub.metal_code(src, stereo),
+    prog = ub.Program(gpu, (0, 0, 0, 0), list(job.program.keywords), ub.metal_code(src, stereo, tess),
                       job.program.source_map, channels)
     return prog, ub.Params(cbs, bindings)
 
@@ -433,7 +547,7 @@ def pack_entries(entries: list) -> list:
 class Stats:
     programs: int = 0
     failed: int = 0
-    dropped: int = 0          # programs of passes with geometry/tessellation (no Metal path)
+    dropped: int = 0          # programs of passes with a geometry stage (no Metal path)
     errors: dict = field(default_factory=dict)
 
     def add(self, other: "Stats"):
@@ -448,13 +562,63 @@ def _error_key(msg: str) -> str:
     return re.sub(r"\d+", "N", msg.splitlines()[0])[:160]
 
 
+def _pass_types(ps: dict) -> set:
+    return {sp["m_GpuProgramType"] for sname in STAGES for lst in ps[sname]["m_PlayerSubPrograms"] for sp in lst}
+
+
 def _no_metal_path(ps: dict) -> bool:
-    """A pass with geometry or tessellation stages has no Metal path: its vertex
-    shader feeds the hull or geometry stage and has no clip-space position, so
-    it cannot stand alone. The whole pass is dropped; Unity then treats the
-    subshader as unsupported and falls back."""
-    return any(sp["m_GpuProgramType"] not in ub.DX11_VS and sp["m_GpuProgramType"] not in ub.DX11_PS
-               for sname in STAGES for lst in ps[sname]["m_PlayerSubPrograms"] for sp in lst)
+    """A pass with a geometry stage (or anything else but vertex, fragment,
+    hull and domain programs) has no Metal path: its vertex shader feeds the
+    geometry stage and has no clip-space position, so it cannot stand alone.
+    The whole pass is dropped; Unity then treats the subshader as unsupported
+    and falls back (to the magenta error shader)."""
+    ok = set(ub.DX11_VS) | set(ub.DX11_PS) | {ub.DX11_HS, ub.DX11_DS}
+    return not _pass_types(ps) <= ok
+
+
+def _tessellated(ps: dict) -> bool:
+    return bool(_pass_types(ps) & {ub.DX11_HS, ub.DX11_DS})
+
+
+TESS_STAGES = ("progVertex", "progHull", "progDomain")
+TESS_COMBOS = "tess combos"     # jobs key: vertex subprogram key -> [(TessJob key, keyword indices)]
+PROGRAM_MASK_HULL_DOMAIN = (1 << 4) | (1 << 5)     # m_ProgramMask bits of the hull and domain stages
+
+
+def _stage_variants(ps: dict, sname: str, names: dict, entries: list) -> list:
+    """[(keyword indices, subprogram, parameter index, Job maker)] of one stage."""
+    prog = ps[sname]
+    common = ub.params_from_tree(prog["m_CommonParameters"], names)
+    out = []
+    for lst, pl in zip(prog["m_PlayerSubPrograms"], prog["m_ParameterBlobIndices"]):
+        for sp, pidx in zip(lst, pl):
+            out.append((frozenset(sp["m_KeywordIndices"]), sp, pidx,
+                        lambda sp=sp, pidx=pidx: Job(ub.Program.decode(entries[sp["m_BlobIndex"]]),
+                                                     ub.merge(common, ub.Params.decode(entries[pidx])), "vs")))
+    return out
+
+
+def _tess_combos(ps: dict, names: dict, entries: list) -> list:
+    """(vertex variant, hull variant, domain variant) triples that Unity would
+    pick together: each stage keeps only the keywords it uses (its
+    m_SerializedKeywordStateMask), so two variants go together when they agree
+    on every keyword both stages know. A vertex variant can pair with several
+    domain variants (a keyword only the domain uses): each pairing becomes its
+    own Metal vertex program, carrying the keywords of all three."""
+    known = {sname: frozenset(ps[sname]["m_SerializedKeywordStateMask"]) for sname in TESS_STAGES}
+    var = {sname: _stage_variants(ps, sname, names, entries) for sname in TESS_STAGES}
+
+    def agree(a, sa, b, sb):
+        return a & known[sb] == b & known[sa]
+    out = []
+    for v in var["progVertex"]:
+        for h in var["progHull"]:
+            if not agree(v[0], "progVertex", h[0], "progHull"):
+                continue
+            for d in var["progDomain"]:
+                if agree(v[0], "progVertex", d[0], "progDomain") and agree(h[0], "progHull", d[0], "progDomain"):
+                    out.append((v, h, d))
+    return out
 
 
 def _collect(t: dict):
@@ -470,7 +634,26 @@ def _collect(t: dict):
             if _no_metal_path(ps):
                 continue
             names = {v: k for k, v in ps["m_NameIndices"]}
+            tess = _tessellated(ps)
+            if tess:
+                combos = jobs.setdefault(TESS_COMBOS, {})
+                for v, h, d in _tess_combos(ps, names, entries):
+                    vkey = (v[1]["m_BlobIndex"], v[2], id(ps["progVertex"]))
+                    key = ("tess", v[1]["m_BlobIndex"], v[2], h[1]["m_BlobIndex"], h[2], d[1]["m_BlobIndex"], d[2],
+                           id(ps["progVertex"]))
+                    combos.setdefault(vkey, []).append((key, sorted(v[0] | h[0] | d[0])))
+                    if key in jobs:
+                        continue
+                    try:
+                        job = TessJob([v[3](), h[3](), d[3]()])
+                        job.prepare()
+                    except (ValueError, ConvertError, KeyError) as e:
+                        job = ConvertError(f"prepare: {e}")
+                    jobs[key] = job
+                    order.append(key)
             for sname in STAGES:
+                if tess and sname in ("progVertex", "progHull", "progDomain"):
+                    continue
                 prog = ps[sname]
                 common = ub.params_from_tree(prog["m_CommonParameters"], names)
                 for lst, pl in zip(prog["m_PlayerSubPrograms"], prog["m_ParameterBlobIndices"]):
@@ -500,10 +683,17 @@ def convert_shaders(trees: list, tr: Translator, strict: bool = False) -> list:
     plans = [_collect(t) for t in trees]
     keys = [(i, k) for i, pl in enumerate(plans) if pl for k in pl[2] if isinstance(pl[1][k], Job)]
     results = tr.run([plans[i][1][k].container for i, k in keys])
+    tkeys = [(i, k) for i, pl in enumerate(plans) if pl for k in pl[2] if isinstance(pl[1][k], TessJob)]
+    tresults = tr.run_chains([plans[i][1][k].containers for i, k in tkeys]) if tkeys else []
     done = [{} for _ in trees]
     for (i, k), res in zip(keys, results):
         try:
             done[i][k] = finish(plans[i][1][k], res)
+        except ConvertError as e:
+            done[i][k] = e
+    for (i, k), res in zip(tkeys, tresults):
+        try:
+            done[i][k] = finish_tess(plans[i][1][k], res)
         except ConvertError as e:
             done[i][k] = e
     out = []
@@ -513,6 +703,7 @@ def convert_shaders(trees: list, tr: Translator, strict: bool = False) -> list:
             continue
         for k in pl[2]:
             d.setdefault(k, pl[1][k])
+        d[TESS_COMBOS] = pl[1].get(TESS_COMBOS, {})
         out.append(_apply(t, pl[0], d, strict))
     return out
 
@@ -539,6 +730,14 @@ def _apply(t: dict, pi: int, done: dict, strict: bool) -> tuple:
             if ub.PLATFORM_D3D11 in ps["m_Platforms"]:
                 ps["m_Platforms"] = [ub.PLATFORM_METAL if p == ub.PLATFORM_D3D11 else p for p in ps["m_Platforms"]]
             whole = _no_metal_path(ps)
+            tess = not whole and _tessellated(ps)
+            if tess:
+                # the vertex program carries the hull and domain stages now
+                mask = set()
+                for sname in TESS_STAGES:
+                    mask |= set(ps[sname]["m_SerializedKeywordStateMask"])
+                ps["progVertex"]["m_SerializedKeywordStateMask"] = sorted(mask)
+                ps["m_ProgramMask"] &= ~PROGRAM_MASK_HULL_DOMAIN
             for sname in STAGES:
                 prog = ps[sname]
                 new_lists, new_pl = [], []
@@ -546,24 +745,31 @@ def _apply(t: dict, pi: int, done: dict, strict: bool) -> tuple:
                     nl, npl = [], []
                     for sp, pidx in zip(lst, pl):
                         gt = sp["m_GpuProgramType"]
+                        if tess and gt in (ub.DX11_HS, ub.DX11_DS):
+                            continue    # merged into the vertex program (TessJob)
                         if whole or (gt not in ub.DX11_VS and gt not in ub.DX11_PS):
                             st.dropped += 1
                             continue
-                        r = done[(sp["m_BlobIndex"], pidx, id(prog))]
-                        st.programs += 1
-                        if isinstance(r, Exception):
-                            st.failed += 1
-                            k = _error_key(str(r))
-                            st.errors[k] = st.errors.get(k, 0) + 1
-                            if strict:
-                                raise ConvertError(str(r))
-                            continue
-                        mp, mpar = r
-                        sp = dict(sp)
-                        sp["m_BlobIndex"] = add(mp.encode())
-                        sp["m_GpuProgramType"] = mp.gpu_type
-                        nl.append(sp)
-                        npl.append(add(mpar.encode()))
+                        key = (sp["m_BlobIndex"], pidx, id(prog))
+                        variants = done[TESS_COMBOS].get(key, []) if tess and sname == "progVertex" else [(key, None)]
+                        for key, kwidx in variants:
+                            r = done[key]
+                            st.programs += 1
+                            if isinstance(r, Exception):
+                                st.failed += 1
+                                k = _error_key(str(r))
+                                st.errors[k] = st.errors.get(k, 0) + 1
+                                if strict:
+                                    raise ConvertError(str(r))
+                                continue
+                            mp, mpar = r
+                            nsp = dict(sp)
+                            nsp["m_BlobIndex"] = add(mp.encode())
+                            nsp["m_GpuProgramType"] = mp.gpu_type
+                            if kwidx is not None:
+                                nsp["m_KeywordIndices"] = kwidx
+                            nl.append(nsp)
+                            npl.append(add(mpar.encode()))
                     new_lists.append(nl)
                     new_pl.append(npl)
                 prog["m_PlayerSubPrograms"] = new_lists

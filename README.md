@@ -194,6 +194,10 @@ The game opens in native macOS fullscreen (its own Space, as with the green
 window button; the game's default display mode, which Unity's Mac player maps
 to AppKit fullscreen), at the display's resolution. To see the log, start the
 executable instead: `"$(cat "<work>/app.path")/Contents/MacOS/<Game>" -logFile -`.
+Started from Finder, Unity writes `~/Library/Logs/<company>/<product>/Player.log`,
+which also gets the recompiler's own messages (stderr), fatal errors
+included. `RC_ABORT=1` turns a fatal error into a crash, so macOS writes a
+crash report with the native stack.
 Unity remembers the last display mode and resolution, including those given
 on the command line: after a windowed run (`-screen-fullscreen 0
 -screen-width 1280 -screen-height 720`), start once with

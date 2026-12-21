@@ -384,6 +384,51 @@ def proven_anchors(work: Path, ng) -> dict[int, str]:
 
 
 
+# Libraries whose C structs differ between Windows and macOS: zlib's z_stream
+# holds `unsigned long` fields, 4 bytes on Windows (LLP64) and 8 on macOS
+# (LP64), so a native inflate() reads a Windows z_stream's pointers from the
+# wrong offsets. Their translated copies keep running on their own structs,
+# like libc++'s std:: in runtime_graph.NEVER_BIND. brotli goes with it: the
+# same .NET compression code drives both.
+FOREIGN_LAYOUT_SOURCES = re.compile(r"/external/zlib/|/ClassLibraryPAL/brotli/")
+
+
+def foreign_layout_symbols(dylib: Path) -> set[str]:
+    """The functions the probe build compiled from FOREIGN_LAYOUT_SOURCES,
+    as Mach-O symbol names, read from the compile units in its dSYM."""
+    dsym = Path(str(dylib) + ".dSYM")
+    if not dsym.exists():
+        sys.exit(f"bind_runtime: no debug info at {dsym}; it names the zlib and brotli functions to keep translated")
+    out = subprocess.run(["xcrun", "llvm-dwarfdump", "--debug-info", "--recurse-depth=1", str(dsym)],
+                         capture_output=True, text=True, check=True).stdout
+    syms: set[str] = set()
+    foreign = False
+    die: dict | None = None     # the DIE being read: its tag and attributes
+
+    def close(d):
+        # a function defined in the unit, not the declaration of one it calls
+        if d and foreign and d["tag"] == "DW_TAG_subprogram" and not d.get("DW_AT_declaration"):
+            name = d.get("DW_AT_linkage_name") or d.get("DW_AT_name")
+            if name:
+                syms.add("_" + name)
+
+    for line in out.splitlines():
+        t = re.search(r"\b(DW_TAG_\w+)", line)
+        if t:
+            close(die)
+            die = {"tag": t.group(1)}
+            continue
+        at = re.search(r"\b(DW_AT_\w+)\s+\((.*)\)\s*$", line)
+        if not at or die is None:
+            continue
+        val = at.group(2).strip('"')
+        die[at.group(1)] = val
+        if die["tag"] == "DW_TAG_compile_unit" and at.group(1) == "DW_AT_name":
+            foreign = bool(FOREIGN_LAYOUT_SOURCES.search(val))
+    close(die)
+    return syms
+
+
 def main() -> int:
     if len(sys.argv) == 4 and sys.argv[1] == "--list-common":
         return list_common(Path(sys.argv[2]), Path(sys.argv[3]))
@@ -618,7 +663,11 @@ def main() -> int:
             source.setdefault(va, "neighbourhood")
         if len(m) <= before:
             break
-    m = {va: sym for va, sym in m.items() if not RG.NEVER_BIND.match(sym)}
+    foreign = foreign_layout_symbols(probe / "GameAssembly.dylib")
+    kept_translated = sorted(sym for sym in m.values() if sym in foreign)
+    m = {va: sym for va, sym in m.items() if not RG.NEVER_BIND.match(sym) and sym not in foreign}
+    print(f"    kept translated (Windows struct layout): {len(kept_translated)} zlib/brotli functions "
+          f"of {len(foreign)}", flush=True)
     for va, sym in paired_destructors(prog, m, callers, ng, wg).items():
         m[va] = sym; source[va] = "ctor-pair"
     # anchors skip validation; only proven ones may sit off a function start
