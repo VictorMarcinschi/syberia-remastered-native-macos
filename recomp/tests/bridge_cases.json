@@ -1,0 +1,14 @@
+{
+ "export:cb_ints":       {"kind": "bridge", "symbol": "_cb_ints",       "name": "cb_ints",       "ret": "s64", "params": ["s32", "u8", "u16", "s64"]},
+ "export:cb_fp":         {"kind": "bridge", "symbol": "_cb_fp",         "name": "cb_fp",         "ret": "f64", "params": ["f64", "f32", "f64", "f32"]},
+ "export:cb_mixed":      {"kind": "bridge", "symbol": "_cb_mixed",      "name": "cb_mixed",      "ret": "s64", "params": ["s32", "f64", "u8", "f32", "s64", "f64", "u16", "ptr"]},
+ "export:cb_fret":       {"kind": "bridge", "symbol": "_cb_fret",       "name": "cb_fret",       "ret": "f32", "params": ["f32", "s64"]},
+ "export:cb_bool":       {"kind": "bridge", "symbol": "_cb_bool",       "name": "cb_bool",       "ret": "u8",  "params": ["ptr", "u32"]},
+ "export:cb_void":       {"kind": "bridge", "symbol": "_cb_void",       "name": "cb_void",       "ret": "void", "params": ["ptr", "s64"]},
+ "export:cb_many":       {"kind": "bridge", "symbol": "_cb_many",       "name": "cb_many",       "ret": "s64", "params": ["s64", "s64", "s64", "s64", "s64", "s64", "s64", "s64", "s64", "s64"]},
+ "export:cb_fstack":     {"kind": "bridge", "symbol": "_cb_fstack",     "name": "cb_fstack",     "ret": "f64", "params": ["f32", "f32", "f32", "f32", "f64", "f32"]},
+ "export:cb_narrow_ret": {"kind": "bridge", "symbol": "_cb_narrow_ret", "name": "cb_narrow_ret", "ret": "u16", "params": ["u16", "u8"]},
+ "export:cb_call5":      {"kind": "bridge", "symbol": "_cb_call5",      "name": "cb_call5",      "ret": "s64", "params": ["fn", "s64", "s64"]},
+ "export:cb_store_fn":   {"kind": "bridge", "symbol": "_cb_store_fn",   "name": "cb_store_fn",   "ret": "void", "params": ["ptr", "fn"]},
+ "export:test_resolve_icall": {"kind": "bridge", "symbol": "_rc_test_resolve_icall", "name": "test_resolve_icall", "ret": "ptr", "params": ["ptr"]}
+}

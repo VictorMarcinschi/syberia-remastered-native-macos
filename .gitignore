@@ -1,0 +1,29 @@
+# Machine-local pointer to the work dir (outside the repo)
+.work.conf
+
+# Game content must never live in this repo. Belt and braces:
+*.exe
+*.bin
+*.dll
+*.dat
+*.assets
+*.resS
+*.resource
+*.bank
+*.bundle
+globalgamemanagers*
+level[0-9]*
+SyberiaHD_Data/
+game/
+staging/
+
+# Build output
+build/
+__pycache__/
+*.pyc
+
+# Python tooling environment
+.venv/
+
+# Installer disk image (tools/dmg/make_dmg.sh)
+dist/

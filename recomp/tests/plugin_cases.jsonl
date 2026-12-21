@@ -1,0 +1,7 @@
+{"name":"tp_scale","class":"T","image":"t","ret":"s32","params":["s64","f32","ptr"]}
+{"name":"tp_pid","class":"T","image":"t","ret":"s32","params":["s64",{"struct":"T.PID","size":8,"align":4,"fields":[[0,"u32"],[4,"u32"]]},"ptr"]}
+{"name":"tp_many","class":"T","image":"t","ret":"s32","params":["s32","s32","s32","s32","f32","s32","f64","s64"]}
+{"name":"tp_callback","class":"T","image":"t","ret":"s32","params":[{"fnptr":["u32","s64","s64"],"ret":"s32"},"u32"]}
+{"name":"tp_ret_float","class":"T","image":"t","ret":"f32","params":["f32","f64"]}
+{"name":"tp_left_out","class":"T","image":"t","ret":"s32","params":[{"fnptr":["s64","f32"],"ret":"f32"}]}
+{"name":"FMOD5_System_LoadPlugin","class":"T","image":"t","ret":"s32","params":["s64","ptr","ptr","u32"]}
