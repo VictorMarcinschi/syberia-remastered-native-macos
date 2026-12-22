@@ -78,10 +78,6 @@ bad="$(find "$STAGE" \( -iname '*fmod*.dylib' -o -iname '*.dll' -o -iname '*.exe
 (cd "$TC" && find . -type f -not -path './python/*' -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-16) > "$TC/VERSION"
 info "toolchain version $(cat "$TC/VERSION")"
 
-info "signing (ad hoc)"
-codesign -f -s - "$APP"
-codesign --verify "$APP"
-
 info "collecting licences"
 N="$STAGE/Third-Party Notices.txt"
 {
@@ -108,6 +104,12 @@ N="$STAGE/Third-Party Notices.txt"
   done
 } > "$N"
 cp "$N" "$C/Resources/"
+
+# after the last file goes in: anything added later breaks the seal, and macOS
+# calls a downloaded app with a broken seal damaged and won't open it
+info "signing (ad hoc)"
+codesign -f -s - "$APP"
+codesign --verify --deep --strict "$APP"
 
 cat > "$STAGE/Read Me.txt" <<'EOF'
 Syberia Native Installer
@@ -139,4 +141,10 @@ info "making the disk image"
 DMG="$OUT/Syberia-Native-Installer.dmg"
 rm -f "$DMG"
 hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs APFS -format UDZO "$DMG"
+# the app as people get it, from the finished image
+MNT="$(mktemp -d)"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+sealed=1; codesign --verify --deep --strict "$MNT/$NAME.app" || sealed=""
+hdiutil detach -quiet "$MNT" && rmdir "$MNT"
+[[ -n "$sealed" ]] || { rm -f "$DMG"; die "the app's signature does not verify in the disk image"; }
 info "built $DMG ($(du -h "$DMG" | cut -f1))"
