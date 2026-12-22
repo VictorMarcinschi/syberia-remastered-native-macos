@@ -259,7 +259,7 @@ stops on a black screen after the intro.
 
 To put the app together and start it (Unity's Mac player, the game library,
 your data linked in, the converted shader files in place of their
-originals, and FMOD if you provided it):
+originals, the icon from your copy's `.exe`, and FMOD if you provided it):
 
 ```bash
 tools/make_app.sh

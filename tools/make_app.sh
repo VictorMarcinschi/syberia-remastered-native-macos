@@ -22,6 +22,7 @@
 #   Contents/Frameworks/GameAssembly.dylib   recompiled game code + native libil2cpp
 #   Contents/Frameworks/GameAssembly.dll     -> your GameAssembly.dll (the library maps it)
 #   Contents/Frameworks/lib*.dylib           -> plugins you provided (tools/setup_fmod.sh)
+#   Contents/Resources/PlayerIcon.icns       the icon in your <Game>.exe (tools/game_icon.py)
 #   Contents/Resources/Data/...              -> your <Game>_Data files
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -88,7 +89,12 @@ if [[ -n "$STANDALONE" ]]; then
 else
   ln -s "$GAME/GameAssembly.dll" "$C/Frameworks/GameAssembly.dll"
 fi
-cp -R "$SRC/Resources/MainMenu.nib" "$SRC/Resources/PlayerIcon.icns" "$C/Resources/"
+cp -R "$SRC/Resources/MainMenu.nib" "$C/Resources/"
+# the game's own icon, from your copy's executable (Unity's PlayerIcon.icns is
+# an empty placeholder; Info.plist names the file)
+python3 -I "$REPO/tools/game_icon.py" "$GAME/$NAME.exe" "$C/Resources/PlayerIcon.icns" \
+  || { warn "could not read the icon in $NAME.exe; the app gets the generic one"
+       cp "$SRC/Resources/PlayerIcon.icns" "$C/Resources/PlayerIcon.icns"; }
 
 # data: everything but the Windows plugins and the Windows built-in resources.
 # Files whose shaders stage 5 converted to Metal (tools/shaders/convert.sh)
@@ -140,6 +146,7 @@ info "signing"
 codesign -f -s - "$C/Frameworks/UnityPlayer.dylib" "$C/Frameworks/GameAssembly.dylib" 2>&1 | grep -v "replacing existing signature" || true
 codesign -f -s - "$C/MacOS/$NAME" 2>&1 | grep -v "replacing existing signature" || true
 codesign --verify "$APP" || die "the app's signature does not verify"
+touch "$APP"   # so Finder and the Dock read the icon again
 # where the app is, for the other scripts and you
 echo "$APP" > "$WORK/app.path"
 info "built $APP"
