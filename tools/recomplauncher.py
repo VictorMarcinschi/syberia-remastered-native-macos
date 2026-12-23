@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Set the game up and start it without a window, for RecompLauncher (and any
-other launcher that reads recomplauncher.json).
+"""Set the game up and start it: what the app's setup window runs, and what
+RecompLauncher (or any launcher that reads recomplauncher.json) runs without one.
 
     recomplauncher.py --prepare [--game=PATH] [--fmod=PATH] [--data DIR]
                       [--download-unity --accept-unity-terms]
     recomplauncher.py --play [--data DIR] [game arguments...]
+    recomplauncher.py --version     what decides whether a built game is up to date
 
-The app runs this when it is started with one of the two (tools/dmg/Installer.swift).
-Everything is written under DIR (default $RECOMPLAUNCHER_DATA):
+The app runs this (tools/dmg/Installer.swift). Everything is written under DIR
+(default $RECOMPLAUNCHER_DATA):
 
     SyberiaHD.app   the built game
     build/          what a later build needs: the game's files and FMOD
@@ -23,11 +24,15 @@ same copy. Without --game and --fmod it builds from what the last run kept.
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -37,8 +42,9 @@ SETUP = re.compile(r"setup_syberia_-_remastered_.*\.exe$", re.I)
 KEEP = {"game", "plugins", "copy"}   # of build/, once the game is built
 LOGS = 5
 # the stages of tools/install.sh, with rough minutes
-STAGES = [0.1, 0.1, 8, 1, 3, 6, 12, 8, 1]
+STAGES = [0.1, 0.1, 6, 1, 2, 4, 25, 13, 1]
 UNITY_MINUTES = 10
+TICK = 5   # seconds
 
 
 class Stop(Exception):
@@ -58,27 +64,57 @@ def remove(path: Path):
 # --- progress ------------------------------------------------------------------
 
 class Progress:
+    """The bar. The long parts say nothing for many minutes, so it also moves with
+    time: towards 95% of the part, slower and slower when the part takes longer."""
     def __init__(self):
         self.total, self.done, self.now, self.minutes, self.text, self.last = sum(STAGES), 0.0, 0.0, 0.0, "", None
+        self.started, self.lock, self.stopped = time.monotonic(), threading.RLock(), threading.Event()
+        self.thread = threading.Thread(target=self.tick, daemon=True)
+        self.thread.start()
+
+    def tick(self):
+        while not self.stopped.wait(TICK):
+            with self.lock:
+                if self.minutes:
+                    self.at(0.95 * (1 - math.exp(-1.5 * (time.monotonic() - self.started) / 60 / self.minutes)))
+
+    def stop(self):
+        self.stopped.set()
+        self.thread.join()
 
     def part(self, minutes, text):
         """Start a part that takes about `minutes`."""
-        self.done += self.minutes
-        self.now, self.minutes, self.text = 0.0, minutes, text
-        self.at(0)
+        with self.lock:
+            self.done += self.minutes
+            self.now, self.minutes, self.text, self.started = 0.0, minutes, text, time.monotonic()
+            self.at(0)
 
     def at(self, fraction):
-        self.now = max(self.now, self.minutes * min(fraction, 1))
-        line = f"progress {min((self.done + self.now) / self.total, 0.99):.2f} {self.text}"
-        if line != self.last:
-            print(line, flush=True)
-            self.last = line
+        with self.lock:
+            self.now = max(self.now, self.minutes * min(fraction, 1))
+            line = f"progress {min((self.done + self.now) / self.total, 0.99):.3f} {self.text}"
+            if line != self.last:
+                print(line, flush=True)
+                self.last = line
 
 
-def run(cmd, env, on_line):
+child = None   # the script that is running
+
+
+class Cancelled(Exception):
+    pass
+
+
+def on_term(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Cancelled
+
+
+def run(cmd, env=None, on_line=lambda s: False):
     """Run a script and pass on what it prints. Returns (exit code, its error lines)."""
-    p = subprocess.Popen([str(c) for c in cmd], env=env, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    global child
+    child = p = subprocess.Popen([str(c) for c in cmd], env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     errors, buf = [], b""
     while chunk := p.stdout.read1(65536):
         # a carriage return ends a line too (innoextract redraws its progress bar)
@@ -132,7 +168,7 @@ def build_version() -> str:
 
 # --- setup ---------------------------------------------------------------------
 
-def prepare(args, data: Path):
+def prepare(args, data: Path, progress):
     build, app = data / "build", data / f"{GAME}.app"
     built, copy = build / "built", build / "copy"
     version = build_version()
@@ -162,9 +198,10 @@ def prepare(args, data: Path):
         source = None   # the same copy, already unpacked
 
     # The scripts write beside themselves, and nothing may be written in the app:
-    # they run from a copy (a checkout is used in place).
+    # they run from a copy (a checkout is used in place, and so is the copy the
+    # app's window already made).
     tools = REPO
-    if (REPO / "VERSION").is_file():
+    if (REPO / "VERSION").is_file() and REPO != (build / "toolchain").resolve():
         tools = build / "toolchain"
         remove(tools)
         subprocess.run(["/usr/bin/ditto", "--noqtn", REPO, tools], check=True)
@@ -173,7 +210,6 @@ def prepare(args, data: Path):
     unity_dir = data / "cache/unity" / UNITY
     if (unity_dir / "Unity.app").is_dir():
         env["UNITY_EDITOR"] = str(unity_dir / "Unity.app")
-    progress = Progress()
 
     def check():
         failed = {}
@@ -222,9 +258,9 @@ def prepare(args, data: Path):
         progress.part(4, "Copying your game")
         part = build / "game.part"
         remove(part)
-        if subprocess.run(["/bin/cp", "-cR", source.resolve(), part]).returncode:   # clones, on the same volume
+        if run(["/bin/cp", "-cR", source.resolve(), part])[0]:   # clones, on the same volume
             remove(part)
-            if subprocess.run(["/bin/cp", "-R", source.resolve(), part]).returncode:
+            if run(["/bin/cp", "-R", source.resolve(), part])[0]:
                 raise Stop("Your game's files could not be copied. Is the drive full?")
         part.rename(build / "game")
         source = None
@@ -259,12 +295,13 @@ def prepare(args, data: Path):
             remove(f)
     remove(data / "cache/unity")
     built.write_text(version)
+    progress.stop()
     print("progress 1 Ready to play")
 
 
 # --- play ----------------------------------------------------------------------
 
-def play(args, data: Path, rest):
+def play(data: Path, rest):
     exe = data / f"{GAME}.app/Contents/MacOS" / GAME
     if not exe.is_file():
         print("The game is not built yet: run the setup first.", file=sys.stderr)
@@ -288,22 +325,34 @@ def main():
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--prepare", action="store_true")
     mode.add_argument("--play", action="store_true")
+    mode.add_argument("--version", action="store_true")
     ap.add_argument("--game", help="setup_syberia_-_remastered_*.exe, or the installed game's folder")
     ap.add_argument("--fmod", help="FMOD Engine 2.02.21 for Mac (.dmg)")
     ap.add_argument("--data", default=os.environ.get("RECOMPLAUNCHER_DATA"))
     ap.add_argument("--download-unity", action="store_true", help="download Unity when this Mac doesn't have it")
     ap.add_argument("--accept-unity-terms", action="store_true", help="https://unity.com/legal/terms-of-service")
     args, rest = ap.parse_known_args()
+    if rest and not args.play:
+        ap.error(f"unknown arguments: {' '.join(rest)}")
+    if args.version:
+        print(build_version())
+        return
     if not args.data:
         ap.error("--data is needed (or RECOMPLAUNCHER_DATA)")
-    if args.prepare and rest:
-        ap.error(f"unknown arguments: {' '.join(rest)}")
     data = Path(args.data).absolute()
     if args.play:
-        play(args, data, rest)
+        play(data, rest)
+    signal.signal(signal.SIGTERM, on_term)
+    progress = Progress()
     try:
-        prepare(args, data)
+        prepare(args, data, progress)
+    except Cancelled:   # install.sh stops everything it started
+        if child and child.poll() is None:
+            child.terminate()
+            child.wait()
+        sys.exit(143)
     except Stop as e:
+        progress.stop()   # the reason is the last line
         print(f"wrong-input {e.wrong} {e}" if e.wrong else str(e), flush=True)
         sys.exit(1)
 

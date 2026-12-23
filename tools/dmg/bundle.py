@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make relocatable copies of the toolchain's helper programs for the installer.
+"""Make relocatable copies of the toolchain's helper programs for the app.
 
   bundle.py python <venv python> <out>    Python + the venv's packages -> <out>
   bundle.py binary <program> <bin> <lib>  a program (innoextract) -> <bin>, its libraries -> <lib>

@@ -6,18 +6,20 @@
 # It is the only file: launchers want one per system, and recomplauncher.com
 # picks a disk image over the zip and can't read recomplauncher.json from it.
 #
-#   Syberia Native.app             the wizard (tools/dmg/Installer.swift); with
-#                                  --prepare or --play, tools/recomplauncher.py
+#   Syberia Native.app             tools/dmg/Installer.swift: builds the game the
+#                                  first time it is opened, starts it after that;
+#                                  with --prepare or --play, tools/recomplauncher.py
 #     Contents/Resources/toolchain   this repository's files (exactly the ones
 #                                    tools/check_clean.sh passes), plus
 #       python/                      a relocatable Python with the venv's packages
 #       bin/innoextract, lib/        to unpack GOG installers, with its libraries
 #       VERSION                      what tools/install.sh's stage stamps compare
+#       GAME_VERSION                 what tells the app a built game is up to date
 #   recomplauncher.json            how a launcher sets the game up and starts it
 #   Read Me.txt, Third-Party Notices.txt
 #
 # No game files, nothing derived from them, and no Unity or FMOD files go in:
-# the wizard asks for your GOG copy and FMOD, and fetches Unity from Unity.
+# the app asks for your GOG copy and FMOD, and fetches Unity from Unity.
 #
 #   tools/dmg/make_release.sh [version]   (default: the last tag's; needs the .venv
 #                                         and Homebrew's innoextract)
@@ -46,15 +48,15 @@ bash "$REPO/tools/check_clean.sh"
 rm -rf "$STAGE"
 mkdir -p "$C/MacOS" "$TC"
 
-info "compiling the wizard"
+info "compiling the app"
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 \
-  "$REPO/tools/dmg/Installer.swift" -o "$C/MacOS/Installer"
+  "$REPO/tools/dmg/Installer.swift" -o "$C/MacOS/$NAME"   # launchers take a program named Installer for a setup
 cat > "$C/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>Installer</string>
-  <key>CFBundleIdentifier</key><string>local.syberia-native.installer</string>
+  <key>CFBundleExecutable</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>local.syberia-native.launcher</string>
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -86,6 +88,7 @@ bad="$(find "$STAGE" \( -iname '*fmod*.dylib' -o -iname '*.dll' -o -iname '*.exe
           -o -iname 'globalgamemanagers*' -o -iname 'UnityPlayer*' -o -iname 'global-metadata.dat' \) -print)"
 [[ -z "$bad" ]] || die "files that must not ship are in the package:"$'\n'"$bad"
 
+"$TC/python/bin/python3" -I -B "$TC/tools/recomplauncher.py" --version > "$TC/GAME_VERSION"
 (cd "$TC" && find . -type f -not -path './python/*' -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-16) > "$TC/VERSION"
 info "toolchain version $(cat "$TC/VERSION")"
 
@@ -126,26 +129,29 @@ cat > "$STAGE/Read Me.txt" <<'EOF'
 Syberia Native
 ==============
 
-Builds a native Apple Silicon (arm64, Metal) version of Syberia – Remastered
-from your own GOG copy, and installs it as SyberiaHD.app in /Applications.
-It contains no game files.
+Syberia – Remastered as a native Apple Silicon (arm64, Metal) game, built on
+your Mac from your own GOG copy. The first time you open the app it sets the
+game up; after that, opening it starts the game. It contains no game files.
 
 You need
   - an Apple Silicon Mac with macOS 14 or later, and about 40 GB free
-  - the Xcode command line tools (the installer offers to install them)
+  - the Xcode command line tools (the app offers to install them)
   - your GOG copy: the offline installer folder (setup_syberia_-_remastered_….exe
     and its .bin files), or an installed game folder
   - FMOD Engine 2.02.21 for Mac (fmodstudioapi20221mac-installer.dmg): free
     from https://www.fmod.com/download (sign in, FMOD Engine, older versions)
-  - Unity 2022.3.62f2 with Mac Build Support (IL2CPP): the installer can
-    download it from Unity (about 5 GB), or use one you installed with Unity Hub
+  - Unity 2022.3.62f2 with Mac Build Support (IL2CPP): the app can download
+    it from Unity (about 5 GB), or use one you installed with Unity Hub
 
 Opening it
-  It is not notarized by Apple. Double-click it; when macOS says it can't
+  Keep the app wherever you like, for example in Applications. It is not notarized by Apple. Double-click it; when macOS says it can't
   check it, open System Settings > Privacy & Security and click "Open Anyway".
 
-The build takes about 40 minutes. If it stops, installing again continues
-from the step that failed.
+Setting up takes 40 to 60 minutes, once. If it stops, opening the app again
+continues from the step that failed.
+
+The built game is in ~/Library/Application Support/Syberia Native. To remove
+everything, delete the app and that folder.
 EOF
 
 info "making the zip"

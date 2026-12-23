@@ -23,7 +23,7 @@
   "prepare": {
     "program": ["Syberia Native.app"],
     "args": ["--prepare", "--game={input:game}", "--fmod={input:fmod}", "--data", "{data}"],
-    "label": "Building the game for Apple Silicon from your copy (about 40 minutes)",
+    "label": "Building the game for Apple Silicon from your copy (40 to 60 minutes)",
     "done": ["{data}/build/built", "{data}/SyberiaHD.app/Contents/MacOS/SyberiaHD"],
     "keeps_copy": true,
     "options": [
