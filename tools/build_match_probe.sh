@@ -68,4 +68,8 @@ for attempt in $(seq 1 40); do
   echo "    added reference: $missing"
 done
 [[ -f "$OUT/GameAssembly.dylib" ]] || die "IL2CPP build did not finish; full log: $OUT/build.log"
+# bind_runtime.py reads the names of the zlib and brotli functions from it
+info "linking debug info (dsymutil)"
+rm -rf "$OUT/GameAssembly.dylib.dSYM"
+xcrun dsymutil "$OUT/GameAssembly.dylib" -o "$OUT/GameAssembly.dylib.dSYM"
 info "built $OUT/GameAssembly.dylib ($(du -h "$OUT/GameAssembly.dylib" | cut -f1))"
