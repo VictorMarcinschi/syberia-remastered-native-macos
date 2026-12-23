@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Build what a release holds, both with the same app:
+# Build what a release holds:
 #
-#   dist/Syberia-Native-Installer.dmg                          disk image
-#   dist/syberia-remastered-native-<version>-macos-arm64.zip   for RecompLauncher
+#   dist/syberia-remastered-native-<version>-macos-arm64.zip
+#
+# It is the only file: launchers want one per system, and recomplauncher.com
+# picks a disk image over the zip and can't read recomplauncher.json from it.
 #
 #   Syberia Native.app             the wizard (tools/dmg/Installer.swift); with
 #                                  --prepare or --play, tools/recomplauncher.py
@@ -12,14 +14,13 @@
 #       bin/innoextract, lib/        to unpack GOG installers, with its libraries
 #       VERSION                      what tools/install.sh's stage stamps compare
 #   recomplauncher.json            how a launcher sets the game up and starts it
-#                                  (only in the zip, see below)
 #   Read Me.txt, Third-Party Notices.txt
 #
 # No game files, nothing derived from them, and no Unity or FMOD files go in:
 # the wizard asks for your GOG copy and FMOD, and fetches Unity from Unity.
 #
-#   tools/dmg/make_dmg.sh [version]   (default: the last tag's; needs the .venv
-#                                     and Homebrew's innoextract)
+#   tools/dmg/make_release.sh [version]   (default: the last tag's; needs the .venv
+#                                         and Homebrew's innoextract)
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -80,10 +81,10 @@ ln -s ../../python/bin/python3 "$TC/.venv/bin/python"
 ln -s ../../python/bin/python3 "$TC/.venv/bin/python3"
 "$PY" -I "$REPO/tools/dmg/bundle.py" binary "$INNO" "$TC/bin" "$TC/lib"
 
-# belt and braces: nothing from the game, Unity or FMOD in the image
+# belt and braces: nothing from the game, Unity or FMOD in the package
 bad="$(find "$STAGE" \( -iname '*fmod*.dylib' -o -iname '*.dll' -o -iname '*.exe' -o -iname '*.assets' \
           -o -iname 'globalgamemanagers*' -o -iname 'UnityPlayer*' -o -iname 'global-metadata.dat' \) -print)"
-[[ -z "$bad" ]] || die "files that must not ship are in the image:"$'\n'"$bad"
+[[ -z "$bad" ]] || die "files that must not ship are in the package:"$'\n'"$bad"
 
 (cd "$TC" && find . -type f -not -path './python/*' -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-16) > "$TC/VERSION"
 info "toolchain version $(cat "$TC/VERSION")"
@@ -147,21 +148,6 @@ The build takes about 40 minutes. If it stops, installing again continues
 from the step that failed.
 EOF
 
-info "making the disk image"
-DMG="$OUT/Syberia-Native-Installer.dmg"
-rm -f "$DMG"
-hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs APFS -format UDZO "$DMG"
-# the app as people get it, from the finished image
-MNT="$(mktemp -d)"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$DMG"
-sealed=1; codesign --verify --deep --strict "$MNT/$NAME.app" || sealed=""
-hdiutil detach -quiet "$MNT" && rmdir "$MNT"
-[[ -n "$sealed" ]] || { rm -f "$DMG"; die "the app's signature does not verify in the disk image"; }
-info "built $DMG ($(du -h "$DMG" | cut -f1))"
-
-# Only the zip carries recomplauncher.json. In a disk image it sits in 4 KB
-# blocks filled up with zero bytes, and recomplauncher.com seems to have read
-# 0.2.0's from there ("Control character error"). Launchers take the zip.
 info "making the zip"
 cp "$REPO/recomplauncher.json" "$STAGE/"
 ZIP="$OUT/syberia-remastered-native-$RELEASE-macos-arm64.zip"

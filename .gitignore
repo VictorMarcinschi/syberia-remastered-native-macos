@@ -25,5 +25,5 @@ __pycache__/
 # Python tooling environment
 .venv/
 
-# Installer disk image (tools/dmg/make_dmg.sh)
+# Release package (tools/dmg/make_release.sh)
 dist/

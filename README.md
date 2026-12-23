@@ -74,9 +74,9 @@ problems.
 
 ### With the installer (recommended)
 
-1. Download **`Syberia-Native-Installer.dmg`** from the
+1. Download **`syberia-remastered-native-<version>-macos-arm64.zip`** from the
    [latest release](https://github.com/VictorMarcinschi/syberia-remastered-native-macos/releases/latest)
-   and open it.
+   and double-click it to unpack it.
 2. Double-click **Syberia Native**. It is not notarized, so the
    first time macOS asks you to allow it: open System Settings > Privacy &
    Security and click **Open Anyway**.
@@ -91,8 +91,8 @@ problems.
 
 ### With RecompLauncher
 
-[RecompLauncher](https://recomplauncher.com) installs the release's
-`syberia-remastered-native-<version>-macos-arm64.zip`, asks for the same two
+[RecompLauncher](https://recomplauncher.com) installs the same
+zip, asks for the same two
 files on its setup screen, and builds the game without the wizard. The Xcode
 command line tools have to be installed first (`xcode-select --install`).
 
@@ -105,7 +105,7 @@ Saves from a copy in `/Applications` are not moved over.
 
 ### From a checkout
 
-You can also install without the disk image. You need Homebrew's
+You can also install without the download. You need Homebrew's
 `innoextract` and a Python environment:
 
 ```bash
@@ -119,8 +119,8 @@ tools/install.sh --game "/path/to/Syberia Remastered" --fmod ~/Downloads/fmodstu
 
 If an install fails or is cancelled, running it again continues from the
 step it stopped at. `tools/install.sh --help` lists the options. To build the
-release files yourself, run `bash tools/dmg/make_dmg.sh <version>` in the same
-checkout; it writes the disk image and the zip to `dist/`.
+release's zip yourself, run `bash tools/dmg/make_release.sh <version>` in the
+same checkout; it writes it to `dist/`.
 
 ## Legal
 
@@ -133,11 +133,10 @@ the game, Unity and FMOD stay under their own licenses.
 
 ## How the installer works
 
-`tools/dmg/make_dmg.sh` builds `dist/Syberia-Native-Installer.dmg` (about 30
-MB) and a zip with the same app, for RecompLauncher. They hold a wizard app,
-this repository's scripts, a relocatable Python with the toolchain's packages
-and `innoextract` with its libraries; no game, Unity or FMOD files (it refuses
-to build if any turn up). The wizard:
+`tools/dmg/make_release.sh` builds the release's zip (about 20 MB). It holds a
+wizard app, this repository's scripts, a relocatable Python with the
+toolchain's packages and `innoextract` with its libraries; no game, Unity or
+FMOD files (it refuses to build if any turn up). The wizard:
 
 1. checks the Mac (Apple Silicon, macOS 14, Xcode command line tools, Unity,
    disk space). It offers to install the command line tools, and to download

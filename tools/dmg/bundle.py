@@ -9,7 +9,7 @@ reference to them is rewritten relative to the file that makes it
 (@loader_path / @executable_path), so the copy runs from any folder on a Mac
 without Homebrew. Every changed Mach-O file is signed again (ad hoc).
 Only open-source programs and packages go in; their licences are collected
-by tools/dmg/make_dmg.sh.
+by tools/dmg/make_release.sh.
 """
 import os
 import shutil

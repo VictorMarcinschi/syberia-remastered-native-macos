@@ -1,4 +1,4 @@
-// The app of the disk image and the zip (tools/dmg/make_dmg.sh): the installer
+// The app of the release (tools/dmg/make_release.sh): the installer
 // wizard. Started with --prepare or --play it has no window: it sets the game up
 // or starts it for a launcher (tools/recomplauncher.py, recomplauncher.json).
 // It holds no game files: it asks for your GOG copy and FMOD for Mac, copies
@@ -177,7 +177,7 @@ final class Installer: ObservableObject {
         }
     }
 
-    /// The scripts run from a writable copy, without the disk image's quarantine.
+    /// The scripts run from a writable copy, without the download's quarantine.
     func prepareToolchain() throws {
         guard let src = Bundle.main.resourceURL?.appendingPathComponent("toolchain"),
               fm.fileExists(atPath: src.path) else {
