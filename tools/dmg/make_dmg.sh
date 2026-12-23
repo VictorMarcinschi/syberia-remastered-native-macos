@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build what a release holds, both with the same files:
+# Build what a release holds, both with the same app:
 #
 #   dist/Syberia-Native-Installer.dmg                          disk image
 #   dist/syberia-remastered-native-<version>-macos-arm64.zip   for RecompLauncher
@@ -12,6 +12,7 @@
 #       bin/innoextract, lib/        to unpack GOG installers, with its libraries
 #       VERSION                      what tools/install.sh's stage stamps compare
 #   recomplauncher.json            how a launcher sets the game up and starts it
+#                                  (only in the zip, see below)
 #   Read Me.txt, Third-Party Notices.txt
 #
 # No game files, nothing derived from them, and no Unity or FMOD files go in:
@@ -69,7 +70,7 @@ plutil -lint "$C/Info.plist" > /dev/null
 info "copying the toolchain (the repository's files)"
 # docs/ (README screenshots) is for the repository page, not the toolchain.
 (cd "$REPO" && git ls-files -z --cached --others --exclude-standard \
-   | perl -0 -ne 'print unless m{^(docs/|recomplauncher\.json$)}' | rsync -a --from0 --files-from=- ./ "$TC/")
+   | perl -0 -ne 'print unless m{^(docs/|recomplauncher\.json\0?$)}' | rsync -a --from0 --files-from=- ./ "$TC/")
 rm -f "$TC/.work.conf"
 
 info "bundling Python and innoextract"
@@ -120,8 +121,6 @@ info "signing (ad hoc)"
 codesign -f -s - "$APP"
 codesign --verify --deep --strict "$APP"
 
-cp "$REPO/recomplauncher.json" "$STAGE/"
-
 cat > "$STAGE/Read Me.txt" <<'EOF'
 Syberia Native
 ==============
@@ -160,14 +159,19 @@ hdiutil detach -quiet "$MNT" && rmdir "$MNT"
 [[ -n "$sealed" ]] || { rm -f "$DMG"; die "the app's signature does not verify in the disk image"; }
 info "built $DMG ($(du -h "$DMG" | cut -f1))"
 
+# Only the zip carries recomplauncher.json. In a disk image it sits in 4 KB
+# blocks filled up with zero bytes, and recomplauncher.com seems to have read
+# 0.2.0's from there ("Control character error"). Launchers take the zip.
 info "making the zip"
+cp "$REPO/recomplauncher.json" "$STAGE/"
 ZIP="$OUT/syberia-remastered-native-$RELEASE-macos-arm64.zip"
 rm -f "$OUT"/syberia-remastered-native-*.zip
 (cd "$STAGE" && zip -qry -X "$ZIP" .)   # -y keeps the links inside the app
 UNZ="$(mktemp -d)"
 unzip -q "$ZIP" -d "$UNZ"
 sealed=1; codesign --verify --deep --strict "$UNZ/$NAME.app" || sealed=""
-[[ -f "$UNZ/recomplauncher.json" ]] || sealed=""
+[[ "$(cd "$UNZ" && find . -name recomplauncher.json)" == ./recomplauncher.json ]] || sealed=""
+cmp -s "$REPO/recomplauncher.json" "$UNZ/recomplauncher.json" || sealed=""
 rm -rf "$UNZ"
 [[ -n "$sealed" ]] || { rm -f "$ZIP"; die "the app does not come out of the zip as it went in"; }
 info "built $ZIP ($(du -h "$ZIP" | cut -f1))"

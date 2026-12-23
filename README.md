@@ -133,10 +133,11 @@ the game, Unity and FMOD stay under their own licenses.
 
 ## How the installer works
 
-`tools/dmg/make_dmg.sh` builds `dist/Syberia-Native-Installer.dmg` (about
-30 MB) and a zip with the same files. They hold a wizard app, this repository's scripts, a relocatable Python
-with the toolchain's packages and `innoextract` with its libraries; no game,
-Unity or FMOD files (it refuses to build if any turn up). The wizard:
+`tools/dmg/make_dmg.sh` builds `dist/Syberia-Native-Installer.dmg` (about 30
+MB) and a zip with the same app, for RecompLauncher. They hold a wizard app,
+this repository's scripts, a relocatable Python with the toolchain's packages
+and `innoextract` with its libraries; no game, Unity or FMOD files (it refuses
+to build if any turn up). The wizard:
 
 1. checks the Mac (Apple Silicon, macOS 14, Xcode command line tools, Unity,
    disk space). It offers to install the command line tools, and to download
