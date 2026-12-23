@@ -4,6 +4,13 @@ Play your own GOG copy of *Syberia – Remastered* natively on Apple Silicon
 Macs (M1, M2, M3, M4 and later), with Metal graphics, and without Wine,
 CrossOver, Whisky, Parallels or Rosetta.
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+**How to play:** you need the Windows version of the game from GOG (its offline
+installer, or an installed copy) and the free FMOD Engine for Mac. Give both to
+[the app](#install) or to [RecompLauncher](#with-recomplauncher), wait about 40
+minutes while it builds the game on your Mac, and play.
+
 This repository is a **toolchain, not the game**. It takes the Windows release
 of the game (Unity 2022.3, IL2CPP, HDRP) and:
 
@@ -13,7 +20,8 @@ of the game (Unity 2022.3, IL2CPP, HDRP) and:
 - translates every Direct3D 11 shader to Metal, tessellation included;
 - swaps the Windows-only plugins for their Mac builds (FMOD) or for shims.
 
-The result is a self-contained `SyberiaHD.app` in `/Applications`.
+The result is a self-contained `SyberiaHD.app`, in `/Applications` or in
+RecompLauncher's library.
 
 <p align="center">
   <img src="docs/screenshots/01.jpg" width="49%" alt="Syberia – Remastered running natively on an Apple Silicon Mac">
@@ -69,7 +77,7 @@ problems.
 1. Download **`Syberia-Native-Installer.dmg`** from the
    [latest release](https://github.com/VictorMarcinschi/syberia-remastered-native-macos/releases/latest)
    and open it.
-2. Double-click **Syberia Native Installer**. It is not notarized, so the
+2. Double-click **Syberia Native**. It is not notarized, so the
    first time macOS asks you to allow it: open System Settings > Privacy &
    Security and click **Open Anyway**.
 3. Follow the wizard:
@@ -77,9 +85,23 @@ problems.
    2. You choose your GOG folder and the FMOD `.dmg`.
    3. It builds and installs the app, which takes about 40 minutes.
 
-   If the build stops, running the installer again continues from the step
+   If the build stops, running the app again continues from the step
    that failed.
 4. Start **SyberiaHD** from `/Applications` or Launchpad.
+
+### With RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) installs the release's
+`syberia-remastered-native-<version>-macos-arm64.zip`, asks for the same two
+files on its setup screen, and builds the game without the wizard. The Xcode
+command line tools have to be installed first (`xcode-select --install`).
+
+Everything stays in the game's folder in the launcher's library: the built
+game, saves, settings, logs, and what a later release needs to build again
+without your GOG copy. Unity is downloaded only if this Mac doesn't have it,
+once you accept its terms, and is removed after the build. The game's graphics,
+sound and subtitle settings can also be changed on its page in the launcher.
+Saves from a copy in `/Applications` are not moved over.
 
 ### From a checkout
 
@@ -97,8 +119,8 @@ tools/install.sh --game "/path/to/Syberia Remastered" --fmod ~/Downloads/fmodstu
 
 If an install fails or is cancelled, running it again continues from the
 step it stopped at. `tools/install.sh --help` lists the options. To build the
-installer disk image yourself, run `tools/dmg/make_dmg.sh` in the same
-checkout; it writes `dist/Syberia-Native-Installer.dmg`.
+release files yourself, run `bash tools/dmg/make_dmg.sh <version>` in the same
+checkout; it writes the disk image and the zip to `dist/`.
 
 ## Legal
 
@@ -112,7 +134,7 @@ the game, Unity and FMOD stay under their own licenses.
 ## How the installer works
 
 `tools/dmg/make_dmg.sh` builds `dist/Syberia-Native-Installer.dmg` (about
-30 MB). It holds a wizard app, this repository's scripts, a relocatable Python
+30 MB) and a zip with the same files. They hold a wizard app, this repository's scripts, a relocatable Python
 with the toolchain's packages and `innoextract` with its libraries; no game,
 Unity or FMOD files (it refuses to build if any turn up). The wizard:
 
@@ -135,6 +157,16 @@ Unity or FMOD files (it refuses to build if any turn up). The wizard:
 
 `SYBERIA_INSTALLER_PREVIEW=installing` (or `done`) shows that page of the
 wizard with made-up progress, for working on it; nothing is run or removed.
+
+The same app has two modes without a window, which `recomplauncher.json`
+describes for RecompLauncher (`tools/recomplauncher.py`):
+
+- `--prepare --game=PATH --fmod=PATH --data DIR` builds the game in `DIR` and
+  prints `progress <0-1> <text>` lines; `--download-unity --accept-unity-terms`
+  lets it download Unity when it's missing. When the game is already built by
+  the same scripts from the same copy, it does nothing.
+- `--play --data DIR` starts the game built there, with its saves, settings,
+  window preferences and logs in `DIR` too.
 
 A failed or cancelled install continues from the step it stopped at. The
 installer is signed ad hoc, not notarized: macOS asks you to allow it in
@@ -279,11 +311,8 @@ on the command line: after a windowed run (`-screen-fullscreen 0
 -screen-width 1280 -screen-height 720`), start once with
 `-screen-fullscreen 1` (or press the green button) to go back to fullscreen.
 
-The app goes to `<work>/app`, or to `~/Applications` when the work
-directory's path has a space (the default one does). Unity's Mac player
-doesn't escape the path when it hands the game's videos to AVFoundation, so
-from a path with a space no video plays. `--out DIR` picks another folder
-(without spaces); the script only ever replaces an app it built itself.
+The app goes to `<work>/app`; `--out DIR` picks another folder. The script only
+ever replaces an app it built itself.
 
 How far it gets is in [PORTING.md](PORTING.md). `RC_VERBOSE=1` prints what the recompiler does, and
 `RC_ABORT=1` turns its fatal errors into crashes with a native stack in the
