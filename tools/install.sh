@@ -10,6 +10,7 @@
 #
 #   --game DIR     the GOG offline installer folder, or an installed game folder
 #   --fmod DMG     FMOD Engine 2.02.21 for Mac (.dmg or its folder), from fmod.com
+#                  (either can be left out when the build folder still has it)
 #   --work DIR     build folder (default ~/Library/Application Support/SyberiaNative-install)
 #   --dest DIR     where the app goes (default /Applications, or ~/Applications
 #                  when /Applications can't be written)
@@ -113,11 +114,14 @@ if [[ $CHECK -eq 1 ]]; then
 fi
 
 # --- the install ---------------------------------------------------------------
-[[ -n "$GAME_SRC" ]] || die "--game is required (the folder with your GOG copy)"
-[[ -n "$FMOD" ]] || die "--fmod is required (FMOD Engine 2.02.21 for Mac, from fmod.com)"
-[[ -d "$GAME_SRC" ]] || die "not a folder: $GAME_SRC"
-[[ -e "$FMOD" ]] || die "not found: $FMOD"
-GAME_SRC="$(cd "$GAME_SRC" && pwd)"
+if [[ -n "$GAME_SRC" ]]; then
+  [[ -d "$GAME_SRC" ]] || die "not a folder: $GAME_SRC"
+  GAME_SRC="$(cd "$GAME_SRC" && pwd)"
+else
+  [[ -f "$WORK/game/SyberiaHD.exe" ]] || die "--game is required (the folder with your GOG copy)"
+fi
+if [[ -n "$FMOD" ]]; then [[ -e "$FMOD" ]] || die "not found: $FMOD"
+else [[ -f "$WORK/plugins/libfmodstudio.dylib" ]] || die "--fmod is required (FMOD Engine 2.02.21 for Mac, from fmod.com)"; fi
 if [[ -z "$DEST" ]]; then
   DEST=/Applications
   [[ -w "$DEST" ]] || DEST="$HOME/Applications"
@@ -135,13 +139,14 @@ fi
 STAMPS="$WORK/install"
 mkdir -p "$STAMPS"
 # another game copy: everything is redone
-if [[ "$(cat "$STAMPS/source" 2>/dev/null)" != "$GAME_SRC" ]]; then
-  rm -f "$STAMPS"/*.done
-  FORCE=(--force)
-else
-  FORCE=()
+FORCE=()
+if [[ -n "$GAME_SRC" ]]; then
+  if [[ "$(cat "$STAMPS/source" 2>/dev/null)" != "$GAME_SRC" ]]; then
+    rm -f "$STAMPS"/*.done
+    FORCE=(--force)
+  fi
+  printf '%s\n' "$GAME_SRC" > "$STAMPS/source"
 fi
-printf '%s\n' "$GAME_SRC" > "$STAMPS/source"
 
 TOTAL=9 N=0
 stage() {   # stage <id> <title> <command...>: run unless done
@@ -159,8 +164,11 @@ stage() {   # stage <id> <title> <command...>: run unless done
 }
 
 s_check() { check_mac; [[ $FAILED -eq 0 ]] || exit 1; }
-s_game() { run bash "$REPO/setup.sh" "$GAME_SRC" --work "$WORK" ${FORCE[@]+"${FORCE[@]}"}; }
-s_fmod() { run bash "$REPO/tools/setup_fmod.sh" "$FMOD"; }
+s_game() { run bash "$REPO/setup.sh" "${GAME_SRC:-$WORK/game}" --work "$WORK" ${FORCE[@]+"${FORCE[@]}"}; }
+s_fmod() {
+  if [[ -n "$FMOD" ]]; then run bash "$REPO/tools/setup_fmod.sh" "$FMOD"
+  else info "using the FMOD libraries in $WORK/plugins"; fi
+}
 s_runtime() {
   run bash "$REPO/tools/find_unity.sh"
   run bash "$REPO/tools/build_libil2cpp.sh"
@@ -197,8 +205,8 @@ s_shaders() { run bash "$REPO/tools/shaders/convert.sh"; }
 s_app() { run bash "$REPO/tools/make_app.sh" --standalone --out "$DEST"; }
 
 stage check   "Checking this Mac"                 s_check
+stage fmod    "Adding FMOD for Mac"               s_fmod   # first: a wrong .dmg shows at once
 stage game    "Extracting your game"              s_game
-stage fmod    "Adding FMOD for Mac"               s_fmod
 stage runtime "Building the IL2CPP runtime"       s_runtime
 stage probe   "Building the runtime reference"    s_probe
 stage bind    "Matching runtime functions"        s_bind

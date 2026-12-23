@@ -16,10 +16,13 @@ source "$REPO/.work.conf"; WORK="$SYBERIA_WORK"
 WANT=0x00020221   # the version the game's fmodstudio.dll is (2.02.21)
 
 SRC="$1" MNT=""
-cleanup() { [[ -n "$MNT" ]] && hdiutil detach -quiet "$MNT" || true; }
+MOUNTED="$WORK/fmod.mount"   # where the image is mounted, for a run that was killed
+cleanup() { [[ -n "$MNT" ]] && hdiutil detach -quiet "$MNT" && rm -f "$MOUNTED" || true; }
 trap cleanup EXIT
+if [[ -f "$MOUNTED" ]]; then hdiutil detach -quiet "$(cat "$MOUNTED")" 2>/dev/null || true; rm -f "$MOUNTED"; fi
 if [[ -f "$SRC" && "$SRC" == *.dmg ]]; then
   MNT="$(mktemp -d)"
+  echo "$MNT" > "$MOUNTED"
   info "mounting $(basename "$SRC") (read only)"
   hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MNT" "$SRC" || die "could not mount $SRC"
   SRC="$MNT"

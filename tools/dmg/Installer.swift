@@ -1,4 +1,6 @@
-// The installer wizard (tools/dmg/make_dmg.sh builds it into the disk image).
+// The app of the disk image and the zip (tools/dmg/make_dmg.sh): the installer
+// wizard. Started with --prepare or --play it has no window: it sets the game up
+// or starts it for a launcher (tools/recomplauncher.py, recomplauncher.json).
 // It holds no game files: it asks for your GOG copy and FMOD for Mac, copies
 // its toolchain (this repository's scripts, a Python and innoextract) into
 // ~/Library/Application Support/SyberiaNative-install, and runs
@@ -9,6 +11,22 @@ import SwiftUI
 let unityVersion = "2022.3.62f2"
 let fmodPage = URL(string: "https://www.fmod.com/download")!
 let unityTerms = URL(string: "https://unity.com/legal/terms-of-service")!
+
+/// The folder a launcher gives the game for everything it writes.
+let launcherData: URL? = ProcessInfo.processInfo.environment["RECOMPLAUNCHER_DATA"]
+    .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+
+/// Become tools/recomplauncher.py, run from the app (nothing is written in it).
+func runLauncherScript(_ args: [String]) -> Never {
+    let tools = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("toolchain")
+    let python = tools.appendingPathComponent("python/bin/python3").path
+    let argv = [python, "-I", "-B", tools.appendingPathComponent("tools/recomplauncher.py").path] + args
+    var c = argv.map { strdup($0) }
+    c.append(nil)
+    execv(python, &c)
+    FileHandle.standardError.write(Data("could not start \(python): \(String(cString: strerror(errno)))\n".utf8))
+    exit(1)
+}
 
 // MARK: - model
 
@@ -104,15 +122,16 @@ final class Installer: ObservableObject {
     var downloadedUnity = false
 
     let fm = FileManager.default
-    let work = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/SyberiaNative-install")
+    let work = launcherData?.appendingPathComponent("build")
+        ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/SyberiaNative-install")
     var toolchain: URL { work.appendingPathComponent("toolchain") }
     var run: ScriptRun?
     var activity: NSObjectProtocol?
 
     // the stages of tools/install.sh, with rough minutes for the progress bar
     let stages: [(String, Double)] = [
-        ("Checking this Mac", 0.1), ("Extracting your game", 8), ("Adding FMOD for Mac", 0.1),
+        ("Checking this Mac", 0.1), ("Adding FMOD for Mac", 0.1), ("Extracting your game", 8),
         ("Building the IL2CPP runtime", 1), ("Building the runtime reference", 3),
         ("Matching runtime functions", 6), ("Translating the game code to arm64", 12),
         ("Converting the shaders to Metal", 8), ("Putting the app together", 1),
@@ -125,7 +144,8 @@ final class Installer: ObservableObject {
     }
 
     var destination: String {
-        fm.isWritableFile(atPath: "/Applications") ? "/Applications"
+        if let d = launcherData { return d.path }
+        return fm.isWritableFile(atPath: "/Applications") ? "/Applications"
             : fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
     }
 
@@ -219,7 +239,10 @@ final class Installer: ObservableObject {
         unityProgress = 0
         unityStatus = "Connecting to Unity's servers…"
         log = []
-        run = try? ScriptRun(script: script("get_unity.sh"), args: [], env: [:], cwd: work,
+        // under a launcher Unity stays in its folder too
+        let unity = launcherData?.appendingPathComponent("cache/unity")
+        let args = unity.map { ["--downloads", $0.path + "/downloads", "--dest", $0.path + "/" + unityVersion] } ?? []
+        run = try? ScriptRun(script: script("get_unity.sh"), args: args, env: [:], cwd: work,
             line: { [weak self] s in
                 guard let self else { return }
                 if s.hasPrefix("@@progress ") {
@@ -238,6 +261,7 @@ final class Installer: ObservableObject {
                 guard let self else { return }
                 self.unityDownloading = false
                 self.run = nil
+                if code == 0, let unity { self.unityApp = unity.appendingPathComponent("\(unityVersion)/Unity.app") }
                 if code == 0 { self.unityStatus = ""; self.downloadedUnity = true; self.runChecks() }
                 else if code == 143 { self.unityStatus = "Download stopped; it resumes where it left off." }
             })
@@ -691,7 +715,7 @@ struct DonePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Header(title: "Syberia is installed", subtitle: "The game is in \(m.appPath). It opens in fullscreen; press Command-Q to quit it.")
-            Text("Your saves and settings are kept in ~/Library/Application Support/local.syberia-native.SyberiaHD.")
+            Text("Your saves and settings are kept in \(launcherData.map { $0.path + "/home" } ?? "~/Library/Application Support/local.syberia-native.SyberiaHD").")
                 .font(.callout).foregroundStyle(.secondary)
             if !m.cleanItems.isEmpty { CleanupBox() }
             Spacer()
@@ -700,6 +724,7 @@ struct DonePage: View {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                 Button("Play") {
+                    if launcherData != nil { runLauncherScript(["--play"]) }
                     NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: m.appPath), configuration: .init())
                     NSApp.terminate(nil)
                 }.keyboardShortcut(.defaultAction)
@@ -802,11 +827,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum Main {
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.contains("--prepare") || args.contains("--play") { runLauncherScript(args) }
+        // started by a launcher without them (its setup was skipped): the game once it is built
+        if let d = launcherData, FileManager.default.fileExists(atPath: d.path + "/build/built") {
+            runLauncherScript(["--play"] + args)
+        }
+        InstallerApp.main()
+    }
+}
+
 struct InstallerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var installer = Installer()
     var body: some Scene {
-        Window("Syberia Native Installer", id: "main") {
+        Window("Syberia Native", id: "main") {
             ContentView().environmentObject(installer)
                 .onAppear { delegate.installer = installer }
         }
