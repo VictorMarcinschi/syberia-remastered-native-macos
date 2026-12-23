@@ -10,11 +10,7 @@
 # so it runs with the work directory gone. On the same APFS volume the copies
 # are clones: they take no extra space until one side changes.
 #
-# The app goes to DIR (default <work>/app). Its path must have no spaces:
-# Unity's Mac player hands videos packed in the data files to AVFoundation as
-# unityvfs://<path> URLs without escaping them, so with a space in the path no
-# video plays (the intro among them). When the work directory has a space
-# (~/Library/Application Support does), the default becomes ~/Applications.
+# The app goes to DIR (default <work>/app).
 #
 # Layout (as Unity's own MacPlayer.xcodeproj builds it):
 #   Contents/MacOS/<Game>                    player entry point
@@ -45,19 +41,14 @@ PLAYER="$MAC_PLAYER_VARIATION/UnityPlayer.app"
 [[ -d "$PLAYER" ]] || die "Mac IL2CPP player not found: $PLAYER"
 SRC="$UNITY_APP/Contents/PlaybackEngines/MacStandaloneSupport/Source/Player/MacPlayer/MacPlayerEntryPoint"
 
-OUT="$WORK/app" OUT_GIVEN="" STANDALONE=""
+OUT="$WORK/app" STANDALONE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --out) [[ $# -ge 2 ]] || die "--out needs a folder"; OUT="$2" OUT_GIVEN=1; shift 2;;
+    --out) [[ $# -ge 2 ]] || die "--out needs a folder"; OUT="$2"; shift 2;;
     --standalone) STANDALONE=1; shift;;
     *) die "unknown option $1 (usage: tools/make_app.sh [--out DIR] [--standalone])";;
   esac
 done
-if [[ -z "$OUT_GIVEN" && "$OUT" == *" "* ]]; then
-  OUT="$HOME/Applications"
-  info "the work directory's path has a space, which stops videos from playing; building in $OUT"
-fi
-[[ "$OUT" == *" "* ]] && warn "$OUT has a space in its path: the game's videos will not play (choose --out without spaces)"
 mkdir -p "$OUT"
 APP="$OUT/$NAME.app"
 C="$APP/Contents"

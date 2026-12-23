@@ -91,6 +91,8 @@ clang++ -std=gnu++17 $CFLAGS_GEN -c "$REPO/recomp/runtime/rc_eh.cpp" -o "$OUT/rc
 clang $CFLAGS_GEN -fexceptions -c "$REPO/recomp/runtime/rc_tramp.c" -o "$OUT/rc_tramp.o"
 # shellcheck disable=SC2086
 clang $CFLAGS_GEN -fexceptions -c "$REPO/recomp/runtime/rc_pinvoke.c" -o "$OUT/rc_pinvoke.o"
+# shellcheck disable=SC2086
+clang $CFLAGS_GEN -c "$REPO/recomp/runtime/rc_player.m" -o "$OUT/rc_player.o"
 NATIVE=()
 ICALLS=()
 if grep -q "^  bridge:" "$OUT/translate.log" 2>/dev/null; then
@@ -110,8 +112,8 @@ if grep -q "^  bridge:" "$OUT/translate.log" 2>/dev/null; then
   ICALLS=("$OUT/rc_icalls.o" "$OUT/rc_pinvokes.o")
 fi
 link() {
-  clang++ -dynamiclib -o "$OUT/libgame_recomp.dylib" "$OBJ"/*.o "$OUT/rc_runtime.o" "$OUT/rc_eh.o" "$OUT/rc_tramp.o" "$OUT/rc_pinvoke.o" \
-    "${ICALLS[@]}" "${NATIVE[@]}" -install_name @rpath/libgame_recomp.dylib
+  clang++ -dynamiclib -o "$OUT/libgame_recomp.dylib" "$OBJ"/*.o "$OUT/rc_runtime.o" "$OUT/rc_eh.o" "$OUT/rc_tramp.o" "$OUT/rc_pinvoke.o" "$OUT/rc_player.o" \
+    "${ICALLS[@]}" "${NATIVE[@]}" -framework Foundation -install_name @rpath/libgame_recomp.dylib
 }
 link
 if [[ ${#ICALLS[@]} -gt 0 ]]; then

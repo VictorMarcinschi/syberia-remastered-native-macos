@@ -642,8 +642,8 @@ Notes for stage 4:
        constructor on the same stack slot (148 wrappers agree).
      - Unity's Mac player hands packed videos to AVFoundation as
        `unityvfs://<path>` without escaping the path, so from
-       `~/Library/Application Support` no video opened. `make_app.sh` builds
-       the app in `~/Applications` when the work path has a space.
+       `~/Library/Application Support` no video opened. `rc_player.m`, in the
+       game library, escapes those URLs inside the process.
      The menu's 3D scene first came up unlit, then (once lit) overexposed
      and yellow. Two faults, neither in the scene data:
      - **Stencil channel.** HDRP reads the stencil buffer through
