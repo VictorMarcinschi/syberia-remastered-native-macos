@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# Build the installer disk image, dist/Syberia-Native-Installer.dmg:
+# Build what a release holds, both with the same files:
 #
-#   Syberia Native Installer.app   the wizard (tools/dmg/Installer.swift)
+#   dist/Syberia-Native-Installer.dmg                          disk image
+#   dist/syberia-remastered-native-<version>-macos-arm64.zip   for RecompLauncher
+#
+#   Syberia Native.app             the wizard (tools/dmg/Installer.swift); with
+#                                  --prepare or --play, tools/recomplauncher.py
 #     Contents/Resources/toolchain   this repository's files (exactly the ones
 #                                    tools/check_clean.sh passes), plus
 #       python/                      a relocatable Python with the venv's packages
 #       bin/innoextract, lib/        to unpack GOG installers, with its libraries
 #       VERSION                      what tools/install.sh's stage stamps compare
+#   recomplauncher.json            how a launcher sets the game up and starts it
 #   Read Me.txt, Third-Party Notices.txt
 #
 # No game files, nothing derived from them, and no Unity or FMOD files go in:
 # the wizard asks for your GOG copy and FMOD, and fetches Unity from Unity.
 #
-#   tools/dmg/make_dmg.sh        (needs the .venv and Homebrew's innoextract)
+#   tools/dmg/make_dmg.sh [version]   (default: the last tag's; needs the .venv
+#                                     and Homebrew's innoextract)
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -22,7 +28,10 @@ PY="$REPO/.venv/bin/python"
 [[ -x "$PY" ]] || die "python env missing: python3 -m venv .venv && .venv/bin/pip install iced-x86 UnityPy lz4"
 INNO="$(command -v innoextract || true)"
 [[ -n "$INNO" ]] || die "innoextract missing: brew install innoextract"
-NAME="Syberia Native Installer"
+RELEASE="${1:-$(git -C "$REPO" describe --tags --abbrev=0)}"
+RELEASE="${RELEASE#v}"
+[[ "$RELEASE" =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "not a version: $RELEASE"
+NAME="Syberia Native"
 OUT="$REPO/dist"
 STAGE="$OUT/stage"
 APP="$STAGE/$NAME.app"
@@ -47,8 +56,8 @@ cat > "$C/Info.plist" <<EOF
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$RELEASE</string>
+  <key>CFBundleVersion</key><string>$RELEASE</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>NSHighResolutionCapable</key><true/>
@@ -60,7 +69,7 @@ plutil -lint "$C/Info.plist" > /dev/null
 info "copying the toolchain (the repository's files)"
 # docs/ (README screenshots) is for the repository page, not the toolchain.
 (cd "$REPO" && git ls-files -z --cached --others --exclude-standard \
-   | perl -0 -ne 'print unless m{^docs/}' | rsync -a --from0 --files-from=- ./ "$TC/")
+   | perl -0 -ne 'print unless m{^(docs/|recomplauncher\.json$)}' | rsync -a --from0 --files-from=- ./ "$TC/")
 rm -f "$TC/.work.conf"
 
 info "bundling Python and innoextract"
@@ -81,7 +90,7 @@ info "toolchain version $(cat "$TC/VERSION")"
 info "collecting licences"
 N="$STAGE/Third-Party Notices.txt"
 {
-  echo "Syberia Native Installer bundles these open-source components."
+  echo "Syberia Native bundles these open-source components."
   echo "Syberia – Remastered, Unity and FMOD are not included."
   section() { printf '\n\n==== %s ====\n\n' "$1"; }
   section "Python $("$TC/python/bin/python3" -I -c 'import platform; print(platform.python_version())')"
@@ -111,13 +120,15 @@ info "signing (ad hoc)"
 codesign -f -s - "$APP"
 codesign --verify --deep --strict "$APP"
 
+cp "$REPO/recomplauncher.json" "$STAGE/"
+
 cat > "$STAGE/Read Me.txt" <<'EOF'
-Syberia Native Installer
-========================
+Syberia Native
+==============
 
 Builds a native Apple Silicon (arm64, Metal) version of Syberia – Remastered
 from your own GOG copy, and installs it as SyberiaHD.app in /Applications.
-This disk image contains no game files.
+It contains no game files.
 
 You need
   - an Apple Silicon Mac with macOS 14 or later, and about 40 GB free
@@ -129,7 +140,7 @@ You need
   - Unity 2022.3.62f2 with Mac Build Support (IL2CPP): the installer can
     download it from Unity (about 5 GB), or use one you installed with Unity Hub
 
-Opening the installer
+Opening it
   It is not notarized by Apple. Double-click it; when macOS says it can't
   check it, open System Settings > Privacy & Security and click "Open Anyway".
 
@@ -148,3 +159,15 @@ sealed=1; codesign --verify --deep --strict "$MNT/$NAME.app" || sealed=""
 hdiutil detach -quiet "$MNT" && rmdir "$MNT"
 [[ -n "$sealed" ]] || { rm -f "$DMG"; die "the app's signature does not verify in the disk image"; }
 info "built $DMG ($(du -h "$DMG" | cut -f1))"
+
+info "making the zip"
+ZIP="$OUT/syberia-remastered-native-$RELEASE-macos-arm64.zip"
+rm -f "$OUT"/syberia-remastered-native-*.zip
+(cd "$STAGE" && zip -qry -X "$ZIP" .)   # -y keeps the links inside the app
+UNZ="$(mktemp -d)"
+unzip -q "$ZIP" -d "$UNZ"
+sealed=1; codesign --verify --deep --strict "$UNZ/$NAME.app" || sealed=""
+[[ -f "$UNZ/recomplauncher.json" ]] || sealed=""
+rm -rf "$UNZ"
+[[ -n "$sealed" ]] || { rm -f "$ZIP"; die "the app does not come out of the zip as it went in"; }
+info "built $ZIP ($(du -h "$ZIP" | cut -f1))"
