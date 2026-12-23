@@ -1,0 +1,153 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Syberia – Remastered for Mac",
+  "repo": "VictorMarcinschi/syberia-remastered-native-macos",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Syberia – Remastered from GOG: setup_syberia_-_remastered_….exe with its .bin files beside it, or the installed game's folder",
+      "help": "The Windows offline installer from your GOG library. Keep all its parts in one folder and pick the .exe.",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["exe"] }, { "type": "folder" }],
+      "check": { "file": "SyberiaHD.exe" }
+    },
+    {
+      "id": "fmod",
+      "label": "FMOD Engine 2.02.21 for Mac (fmodstudioapi20221mac-installer.dmg)",
+      "help": "The game's sound library. Free from fmod.com/download: sign in, then FMOD Engine, older versions, 2.02.21, Mac.",
+      "role": "other",
+      "formats": [{ "type": "file", "extensions": ["dmg"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["Syberia Native.app"],
+    "args": ["--prepare", "--game={input:game}", "--fmod={input:fmod}", "--data", "{data}"],
+    "label": "Building the game for Apple Silicon from your copy (about 40 minutes)",
+    "done": ["{data}/build/built", "{data}/SyberiaHD.app/Contents/MacOS/SyberiaHD"],
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "unity",
+        "label": "Unity 2022.3.62f2 with Mac Build Support",
+        "note": "Needed to build the game. Downloaded from Unity (about 5 GB) if this Mac doesn't have it, and removed after the build.",
+        "os": ["macos"],
+        "required": true,
+        "args": ["--download-unity", "--accept-unity-terms"],
+        "license": { "name": "Unity Terms of Service", "url": "https://unity.com/legal/terms-of-service" }
+      }
+    ]
+  },
+  "start": {
+    "program": ["Syberia Native.app"],
+    "args": ["--play", "--data", "{data}"]
+  },
+  "saves": ["{data}/home/Library/Application Support/local.syberia-native.SyberiaHD/GOGSaves"],
+  "folders": {
+    "game": [{ "path": "{data}/build" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "saves": [{ "path": "{data}/home/Library/Application Support/local.syberia-native.SyberiaHD/GOGSaves" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Open Saves Folder", "open": "saves" },
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "exit_codes": {
+    "3": "The game isn't built yet. Press Set Up Again on the game's page."
+  },
+  "config": [
+    {
+      "format": "json",
+      "file": [{ "path": "{data}/home/Library/Application Support/local.syberia-native.SyberiaHD/GOGSaves/settings.dat" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Graphics",
+      "choices": [{ "label": "Off", "set": { "s/m_vSync": "false" } }, { "label": "On", "set": { "s/m_vSync": "true" } }],
+      "defaults": { "s/m_vSync": "false" }
+    },
+    {
+      "id": "textures", "label": "Texture Quality", "group": "Graphics",
+      "choices": [
+        { "label": "Low", "set": { "s/m_textureQuality": "0" } },
+        { "label": "Medium", "set": { "s/m_textureQuality": "1" } },
+        { "label": "High", "set": { "s/m_textureQuality": "2" } }
+      ],
+      "defaults": { "s/m_textureQuality": "2" }
+    },
+    {
+      "id": "shadows", "label": "Shadow Quality", "group": "Graphics",
+      "choices": [
+        { "label": "Low", "set": { "s/m_shadowQuality": "0" } },
+        { "label": "Medium", "set": { "s/m_shadowQuality": "1" } },
+        { "label": "High", "set": { "s/m_shadowQuality": "2" } }
+      ],
+      "defaults": { "s/m_shadowQuality": "2" }
+    },
+    {
+      "id": "reflections", "label": "Screen Space Reflections", "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "s/m_screenSpaceReflection": "0" } },
+        { "label": "Low", "set": { "s/m_screenSpaceReflection": "1" } },
+        { "label": "Medium", "set": { "s/m_screenSpaceReflection": "2" } },
+        { "label": "High", "set": { "s/m_screenSpaceReflection": "3" } }
+      ],
+      "defaults": { "s/m_screenSpaceReflection": "2" }
+    },
+    {
+      "id": "antialiasing", "label": "Anti-Aliasing", "group": "Graphics",
+      "choices": [{ "label": "On", "set": { "s/m_antiAliasing": "true" } }, { "label": "Off", "set": { "s/m_antiAliasing": "false" } }],
+      "defaults": { "s/m_antiAliasing": "true" }
+    },
+    {
+      "id": "ambient_occlusion", "label": "Ambient Occlusion", "group": "Graphics",
+      "choices": [{ "label": "On", "set": { "s/m_ambiantOcclusion": "true" } }, { "label": "Off", "set": { "s/m_ambiantOcclusion": "false" } }],
+      "defaults": { "s/m_ambiantOcclusion": "true" }
+    },
+    {
+      "id": "motion_blur", "label": "Motion Blur", "group": "Graphics",
+      "choices": [{ "label": "On", "set": { "s/m_motionBlur": "true" } }, { "label": "Off", "set": { "s/m_motionBlur": "false" } }],
+      "defaults": { "s/m_motionBlur": "true" }
+    },
+    {
+      "id": "chromatic_aberration", "label": "Chromatic Aberration", "group": "Graphics",
+      "choices": [{ "label": "On", "set": { "s/m_chromaticAberration": "true" } }, { "label": "Off", "set": { "s/m_chromaticAberration": "false" } }],
+      "defaults": { "s/m_chromaticAberration": "true" }
+    },
+    {
+      "id": "volume", "label": "Master Volume", "group": "Sound",
+      "slider": { "key": "s/m_audioVolumeGeneral", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "s/m_audioVolumeGeneral": "1.0" }
+    },
+    {
+      "id": "volume_music", "label": "Music Volume", "group": "Sound",
+      "slider": { "key": "s/m_audioVolumeMusic", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "s/m_audioVolumeMusic": "1.0" }
+    },
+    {
+      "id": "volume_voices", "label": "Voice Volume", "group": "Sound",
+      "slider": { "key": "s/m_audioVolumeVoices", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "s/m_audioVolumeVoices": "1.0" }
+    },
+    {
+      "id": "subtitles", "label": "Subtitles", "group": "Game",
+      "choices": [{ "label": "On", "set": { "s/m_subtitles": "true" } }, { "label": "Off", "set": { "s/m_subtitles": "false" } }],
+      "defaults": { "s/m_subtitles": "true" }
+    },
+    {
+      "id": "objectives", "label": "Show Objectives", "group": "Game",
+      "choices": [{ "label": "On", "set": { "s/m_showObjectives": "true" } }, { "label": "Off", "set": { "s/m_showObjectives": "false" } }],
+      "defaults": { "s/m_showObjectives": "true" }
+    }
+  ],
+  "system": {
+    "macos": { "version": "14" },
+    "minimum": {
+      "os": "macOS 14 Sonoma or later",
+      "cpu": "Apple Silicon (an M-series chip)",
+      "storage": "About 40 GB free while installing; the finished app takes about 19 GB"
+    },
+    "notes": "Building the game needs the Xcode command line tools: run xcode-select --install in Terminal once."
+  }
+}
