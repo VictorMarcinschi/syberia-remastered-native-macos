@@ -19,6 +19,9 @@
 #include "il2cpp-class-internals.h"
 #include "il2cpp-pinvoke-support.h"
 #include "codegen/il2cpp-codegen.h"
+#include "il2cpp-api.h"
+#include "il2cpp-object-internals.h"
+#include "rc_resolution.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -191,8 +194,51 @@ static RcTrace *rc_trace_for(const char *name, rc_icall_thunk thunk, void *fn) {
     return nullptr;
 }
 
+// ---- Screen.resolutions -----------------------------------------------------------
+// The game keeps only the 16:10, 16:9 and 21:9 entries of Screen.resolutions
+// and reads the first ratio left without checking that there is one. On the
+// built-in screen of a MacBook with a notch there is none: Unity's Mac player
+// lists the modes whose pixels fit the screen's size in points, which leaves
+// the screen itself (1728x1117). The startup routine then died on an
+// IndexOutOfRangeException and the picture stayed black after the intro. Such
+// a display gets one more entry, the largest 16:10 resolution that fits
+// (1728x1080, about the area below the notch). Only one: the game may pick
+// the first of several, the smallest.
+struct RcResolution { int32_t width, height; uint32_t rate_num, rate_den; };   // UnityEngine.Resolution
+typedef Il2CppArray *(*rc_resolutions_fn)();
+static rc_resolutions_fn rc_unity_resolutions;
+
+static Il2CppArray *rc_screen_resolutions() {
+    Il2CppArray *list = rc_unity_resolutions();
+    if (!list || !list->max_length) return list;
+    size_t n = list->max_length;
+    const RcResolution *in = (const RcResolution *)il2cpp_array_addr_with_size(list, sizeof(RcResolution), 0);
+    const RcResolution *largest = in;
+    for (size_t i = 0; i < n; i++) {
+        if (rc_resolution_accepted(in[i].width, in[i].height)) return list;
+        if ((int64_t)in[i].width * in[i].height > (int64_t)largest->width * largest->height) largest = &in[i];
+    }
+    RcResolution add = *largest;
+    if (!rc_resolution_fit(largest->width, largest->height, &add.width, &add.height)) return list;
+    Il2CppArray *out = il2cpp_array_new_specific(list->klass, n + 1);
+    RcResolution *to = (RcResolution *)il2cpp_array_addr_with_size(out, sizeof(RcResolution), 0);
+    memcpy(to, in, n * sizeof(RcResolution));
+    to[n] = add;
+    static bool said;
+    if (!said) {
+        said = true;
+        fprintf(stderr, "recomp: the display (%dx%d) has no resolution the game accepts; offering %dx%d\n",
+                largest->width, largest->height, add.width, add.height);
+    }
+    return out;
+}
+
 extern "C" uint64_t rc_codegen_resolve_icall(const char *name) {
     Il2CppMethodPointer fn = il2cpp_codegen_resolve_icall(name);   // raises MissingMethodException if unregistered
+    if (!strcmp(name, "UnityEngine.Screen::get_resolutions()")) {
+        rc_unity_resolutions = (rc_resolutions_fn)fn;
+        fn = (Il2CppMethodPointer)rc_screen_resolutions;
+    }
     if (rc_icall_thunk t = rc_icall_find(name)) {
         if (RcTrace *tr = rc_trace_for(name, t, (void *)fn))
             return rc_host_stub(rc_trace_stub, tr);

@@ -35,6 +35,10 @@ clang++ -o "$B/harness" "$B"/*.o
 echo "==> run"
 "$B/harness" "$B/cases.dll"
 
+echo "==> screen resolutions"
+clang++ -O2 -std=gnu++17 -I"$RT" "$HERE/resolution_test.cpp" -o "$B/resolution_test"
+"$B/resolution_test"
+
 # ---- C++ exceptions: MSVC EH tables and funclets -> host C++ exceptions -----
 E="$B/eh"; mkdir -p "$E/gen" "$E/obj"
 WIN=(--target=x86_64-pc-windows-msvc)

@@ -644,6 +644,17 @@ Notes for stage 4:
        `unityvfs://<path>` without escaping the path, so from
        `~/Library/Application Support` no video opened. `rc_player.m`, in the
        game library, escapes those URLs inside the process.
+     - On the built-in screen of a MacBook with a notch the game stayed black
+       after the intro. It keeps only the 16:10, 16:9 and 21:9 entries of
+       `Screen.resolutions` (`GameSettings.ScanResolutions`) and reads the
+       first ratio left without checking that there is one. Unity's Mac
+       player lists the modes whose pixels fit the screen's size in points;
+       on such a screen that leaves the screen itself (1728x1117), and the
+       startup routine died on an `IndexOutOfRangeException`. The runtime
+       now adds the largest 16:10 resolution that fits (1728x1080) when the
+       game would accept none (`rc_screen_resolutions` in `rc_il2cpp.cpp`,
+       `rc_resolution.h`). It adds only one: offered several, the game took
+       the smallest (960x600).
      The menu's 3D scene first came up unlit, then (once lit) overexposed
      and yellow. Two faults, neither in the scene data:
      - **Stencil channel.** HDRP reads the stencil buffer through
