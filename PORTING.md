@@ -648,13 +648,29 @@ Notes for stage 4:
        after the intro. It keeps only the 16:10, 16:9 and 21:9 entries of
        `Screen.resolutions` (`GameSettings.ScanResolutions`) and reads the
        first ratio left without checking that there is one. Unity's Mac
-       player lists the modes whose pixels fit the screen's size in points;
-       on such a screen that leaves the screen itself (1728x1117), and the
+       player listed the modes whose pixels fit the screen's size in points;
+       on such a screen that left the screen itself (1728x1117), and the
        startup routine died on an `IndexOutOfRangeException`. The runtime
-       now adds the largest 16:10 resolution that fits (1728x1080) when the
-       game would accept none (`rc_screen_resolutions` in `rc_il2cpp.cpp`,
-       `rc_resolution.h`). It adds only one: offered several, the game took
-       the smallest (960x600).
+       adds the largest 16:10 resolution that fits (1728x1080)
+       (`rc_resolution_list` in `rc_il2cpp.cpp`, `rc_resolution.h`).
+     - **Retina resolutions.** PlayerSettings in a Windows build has
+       `macRetinaSupport` off: the player then counts the screen in points,
+       and macOS scales the picture up. `convert_assets.py` turns it on, and
+       the list goes up to the panel's native resolution (3456x2160). Native
+       is a choice, not the default: an M1 Pro draws the menu at 13 frames a
+       second there and at 44 at 1728x1080. Three things had to be put right
+       for that (`rc_screen_resolutions` in `rc_il2cpp.cpp`):
+       - In fullscreen, Unity's Mac player starts at the screen's own
+         resolution whatever it stored, and the game doesn't set the one in
+         its settings, since on Windows the player starts at it. The runtime
+         sets it when the game first reads the list, after the intro; with
+         none in the settings, the screen's size in points.
+       - The player can drop that request (seen in two runs; the likely cause
+         is a window resize reported before it is carried out), so it is
+         checked and repeated.
+       - A choice that isn't confirmed is taken back by setting the one in the
+         settings or, with none there, the current one: the choice itself. So
+         the starting resolution is put in the settings.
      The menu's 3D scene first came up unlit, then (once lit) overexposed
      and yellow. Two faults, neither in the scene data:
      - **Stencil channel.** HDRP reads the stencil buffer through

@@ -22,6 +22,8 @@
 #include "il2cpp-api.h"
 #include "il2cpp-object-internals.h"
 #include "rc_resolution.h"
+#include <CoreGraphics/CoreGraphics.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -194,51 +196,183 @@ static RcTrace *rc_trace_for(const char *name, rc_icall_thunk thunk, void *fn) {
     return nullptr;
 }
 
-// ---- Screen.resolutions -----------------------------------------------------------
-// The game keeps only the 16:10, 16:9 and 21:9 entries of Screen.resolutions
-// and reads the first ratio left without checking that there is one. On the
-// built-in screen of a MacBook with a notch there is none: Unity's Mac player
-// lists the modes whose pixels fit the screen's size in points, which leaves
-// the screen itself (1728x1117). The startup routine then died on an
-// IndexOutOfRangeException and the picture stayed black after the intro. Such
-// a display gets one more entry, the largest 16:10 resolution that fits
-// (1728x1080, about the area below the notch). Only one: the game may pick
-// the first of several, the smallest.
-struct RcResolution { int32_t width, height; uint32_t rate_num, rate_den; };   // UnityEngine.Resolution
+// ---- Screen.resolutions and Screen.currentResolution ------------------------------
+// The game keeps only the 16:10, 16:9 and 21:9 entries of Screen.resolutions.
+// After the intro it looks there for the resolution in its settings, then for
+// the current one. Only when neither is there does it set one, the first entry,
+// without checking that there is a first entry. Three things are put right:
+// - The built-in screen of a MacBook with a notch has none of those ratios. The
+//   list gets one more entry, the largest 16:10 resolution inside the screen's
+//   size in points (1728x1117 -> 1728x1080, about the area below the notch).
+//   Without it, and with no Retina resolutions in the list, startup died on an
+//   IndexOutOfRangeException and the picture stayed black after the intro.
+// - Fullscreen, Unity's Mac player always starts at the screen's own resolution.
+//   The game trusts it to start at the one it stored, as on Windows, so a
+//   resolution chosen in the settings was lost with the next start. It is set
+//   when the game reads the list that first time, and again if it doesn't
+//   stick: the player sometimes drops a request, probably when its window
+//   reports a new size before the request is carried out.
+// - With Retina support (tools/shaders/convert_assets.py) the screen's own
+//   resolution has four times the pixels of its size in points: on an M1 Pro the
+//   menu draws 13 frames a second at 3456x2160. That is for the player to
+//   choose, so with nothing in the settings the size in points is set. Until
+//   then it is the current resolution too, which the game finds in the list.
+//   It also goes in the settings: the game takes back a choice that isn't
+//   confirmed by setting the one in its settings, or with none there the
+//   current one, which is the choice itself.
 typedef Il2CppArray *(*rc_resolutions_fn)();
+typedef void (*rc_current_resolution_fn)(RcResolution *);
 static rc_resolutions_fn rc_unity_resolutions;
+static rc_current_resolution_fn rc_unity_current_resolution;
+typedef int32_t (*rc_screen_int_fn)();
+typedef void (*rc_set_resolution_fn)(int32_t w, int32_t h, int32_t mode, void *rate);
+static rc_screen_int_fn rc_unity_width;
+static rc_set_resolution_fn rc_unity_set_resolution;
+static bool rc_resolutions_read;   // by the game
+enum { RC_WINDOWED = 3 };          // UnityEngine.FullScreenMode
+static struct { RcResolution r; int tries; std::chrono::steady_clock::time_point last; } rc_start;   // tries: left
+
+static RcResolution *rc_resolution_items(Il2CppArray *list) {
+    return (RcResolution *)il2cpp_array_addr_with_size(list, sizeof(RcResolution), 0);
+}
+
+static Il2CppArray *rc_resolution_list() {
+    Il2CppArray *list = rc_unity_resolutions();
+    if (!list) return list;
+    size_t n = list->max_length, at;
+    RcResolution add;
+    if (!rc_resolution_to_add(rc_resolution_items(list), n, &add, &at)) return list;
+    Il2CppArray *out = il2cpp_array_new_specific(list->klass, n + 1);
+    const RcResolution *in = rc_resolution_items(list);
+    RcResolution *to = rc_resolution_items(out);
+    memcpy(to, in, at * sizeof(RcResolution));
+    to[at] = add;
+    memcpy(to + at + 1, in + at, (n - at) * sizeof(RcResolution));
+    return out;
+}
+
+static const RcResolution *rc_resolution_find(Il2CppArray *list, int32_t w, int32_t h) {
+    for (size_t i = 0; list && i < list->max_length; i++) {
+        const RcResolution *r = rc_resolution_items(list) + i;
+        if (r->width == w && r->height == h) return r;
+    }
+    return nullptr;
+}
+
+// The entry for the screen's size in points.
+static const RcResolution *rc_resolution_points(Il2CppArray *list) {
+    CGSize points = CGDisplayBounds(CGMainDisplayID()).size;
+    int32_t w, h;
+    if (!rc_resolution_start((int32_t)points.width, (int32_t)points.height, &w, &h)) return nullptr;
+    return rc_resolution_find(list, w, h);
+}
+
+// The resolution in the game's settings (GameSettings.m_loaded).
+struct RcSavedResolution {
+    Il2CppObject *settings = nullptr;
+    FieldInfo *field[4] = {};   // as in RcResolution
+
+    RcSavedResolution() {
+        static const char *const names[4] = {"m_resolutionWidth", "m_resolutionHeight", "m_refreshRateNumerator", "m_refreshRateDenominator"};
+        size_t n = 0;
+        const Il2CppAssembly **as = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &n);
+        for (size_t i = 0; i < n; i++) {
+            const Il2CppImage *image = il2cpp_assembly_get_image(as[i]);
+            if (strcmp(il2cpp_image_get_name(image), "Virtuallyz.Syberia.Core.dll")) continue;
+            Il2CppClass *k = il2cpp_class_from_name(image, "Virtuallyz.Syberia.Core.Settings", "GameSettings");
+            FieldInfo *loaded = k ? il2cpp_class_get_field_from_name(k, "m_loaded") : nullptr;
+            bool all = loaded != nullptr;
+            for (int f = 0; f < 4 && all; f++) all = (field[f] = il2cpp_class_get_field_from_name(k, names[f])) != nullptr;
+            if (all) il2cpp_field_static_get_value(loaded, &settings);
+        }
+        if (!settings) fprintf(stderr, "recomp: warning: the game's settings are not loaded; a chosen resolution is not kept\n");
+    }
+    RcResolution get() const {
+        RcResolution r = {};
+        if (settings) {
+            il2cpp_field_get_value(settings, field[0], &r.width);
+            il2cpp_field_get_value(settings, field[1], &r.height);
+        }
+        return r;
+    }
+    void set(RcResolution r) const {
+        if (!settings) return;
+        void *v[4] = {&r.width, &r.height, &r.rate_num, &r.rate_den};
+        for (int f = 0; f < 4; f++) il2cpp_field_set_value(settings, field[f], v[f]);
+    }
+};
+
+static void rc_start_request() {
+    int32_t mode = ((rc_screen_int_fn)il2cpp_codegen_resolve_icall("UnityEngine.Screen::get_fullScreenMode()"))();
+    if (mode == RC_WINDOWED) { rc_start.tries = 0; return; }
+    struct { uint32_t num, den; } rate = {rc_start.r.rate_num, rc_start.r.rate_den};   // UnityEngine.RefreshRate
+    fprintf(stderr, "recomp: starting at %dx%d\n", rc_start.r.width, rc_start.r.height);
+    rc_start.tries--;
+    rc_start.last = std::chrono::steady_clock::now();
+    rc_unity_set_resolution(rc_start.r.width, rc_start.r.height, mode, &rate);
+}
 
 static Il2CppArray *rc_screen_resolutions() {
-    Il2CppArray *list = rc_unity_resolutions();
-    if (!list || !list->max_length) return list;
-    size_t n = list->max_length;
-    const RcResolution *in = (const RcResolution *)il2cpp_array_addr_with_size(list, sizeof(RcResolution), 0);
-    const RcResolution *largest = in;
-    for (size_t i = 0; i < n; i++) {
-        if (rc_resolution_accepted(in[i].width, in[i].height)) return list;
-        if ((int64_t)in[i].width * in[i].height > (int64_t)largest->width * largest->height) largest = &in[i];
+    Il2CppArray *list = rc_resolution_list();
+    if (rc_resolutions_read) return list;
+    rc_resolutions_read = true;
+    RcSavedResolution saved;
+    RcResolution s = saved.get();
+    const RcResolution *r = rc_resolution_find(list, s.width, s.height);
+    if (!r) {
+        r = rc_resolution_points(list);
+        if (!r) return list;
+        if (!s.width && !s.height) saved.set(*r);
     }
-    RcResolution add = *largest;
-    if (!rc_resolution_fit(largest->width, largest->height, &add.width, &add.height)) return list;
-    Il2CppArray *out = il2cpp_array_new_specific(list->klass, n + 1);
-    RcResolution *to = (RcResolution *)il2cpp_array_addr_with_size(out, sizeof(RcResolution), 0);
-    memcpy(to, in, n * sizeof(RcResolution));
-    to[n] = add;
-    static bool said;
-    if (!said) {
-        said = true;
-        fprintf(stderr, "recomp: the display (%dx%d) has no resolution the game accepts; offering %dx%d\n",
-                largest->width, largest->height, add.width, add.height);
+    rc_start.r = *r;
+    rc_start.tries = 5;
+    rc_start_request();
+    return list;
+}
+
+// The game asks for the width all the time, from its main thread.
+static int32_t rc_screen_width() {
+    int32_t w = rc_unity_width();
+    if (rc_start.tries > 0 && std::chrono::steady_clock::now() - rc_start.last > std::chrono::seconds(1)) {
+        if (w == rc_start.r.width) rc_start.tries = 0;
+        else rc_start_request();
     }
-    return out;
+    return w;
+}
+
+static void rc_screen_set_resolution(int32_t w, int32_t h, int32_t mode, void *rate) {
+    rc_start.tries = 0;   // the game chose one
+    rc_unity_set_resolution(w, h, mode, rate);
+}
+
+static void rc_screen_current_resolution(RcResolution *r) {
+    rc_unity_current_resolution(r);
+    if (rc_resolutions_read) return;
+    if (const RcResolution *points = rc_resolution_points(rc_resolution_list())) *r = *points;
+}
+
+static Il2CppMethodPointer rc_screen_icall(const char *name, Il2CppMethodPointer fn) {
+    static const char set[] = "SetResolution_Injected(System.Int32,System.Int32,UnityEngine.FullScreenMode,UnityEngine.RefreshRate&)";
+    if (!rc_unity_resolutions) {
+        rc_unity_resolutions = (rc_resolutions_fn)il2cpp_codegen_resolve_icall("UnityEngine.Screen::get_resolutions()");
+        rc_unity_set_resolution = (rc_set_resolution_fn)il2cpp_codegen_resolve_icall((std::string("UnityEngine.Screen::") + set).c_str());
+    }
+    if (!strcmp(name, "get_resolutions()")) return (Il2CppMethodPointer)rc_screen_resolutions;
+    if (!strcmp(name, set)) return (Il2CppMethodPointer)rc_screen_set_resolution;
+    if (!strcmp(name, "get_width()")) {
+        rc_unity_width = (rc_screen_int_fn)fn;
+        return (Il2CppMethodPointer)rc_screen_width;
+    }
+    if (!strcmp(name, "get_currentResolution_Injected(UnityEngine.Resolution&)")) {
+        rc_unity_current_resolution = (rc_current_resolution_fn)fn;
+        return (Il2CppMethodPointer)rc_screen_current_resolution;
+    }
+    return fn;
 }
 
 extern "C" uint64_t rc_codegen_resolve_icall(const char *name) {
     Il2CppMethodPointer fn = il2cpp_codegen_resolve_icall(name);   // raises MissingMethodException if unregistered
-    if (!strcmp(name, "UnityEngine.Screen::get_resolutions()")) {
-        rc_unity_resolutions = (rc_resolutions_fn)fn;
-        fn = (Il2CppMethodPointer)rc_screen_resolutions;
-    }
+    if (!strncmp(name, "UnityEngine.Screen::", 20)) fn = rc_screen_icall(name + 20, fn);
     if (rc_icall_thunk t = rc_icall_find(name)) {
         if (RcTrace *tr = rc_trace_for(name, t, (void *)fn))
             return rc_host_stub(rc_trace_stub, tr);

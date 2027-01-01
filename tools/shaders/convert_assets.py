@@ -17,7 +17,8 @@ D3D11 ones (metal_shaders.convert_compute).
 BuildSettings (in globalgamemanagers) lists the graphics APIs the game was
 built for, D3D12 and D3D11 here. The player sets up its window for the first
 of them it supports and falls back to the null renderer otherwise, so Metal
-is put in their place. Our code; no game data.
+is put in their place. PlayerSettings, in the same file, gets Retina support.
+Our code; no game data.
 """
 from __future__ import annotations
 
@@ -111,6 +112,23 @@ def patch_build_settings(env) -> int:
     return n
 
 
+def patch_player_settings(env) -> int:
+    """Turn on Mac Retina support in PlayerSettings (off in a Windows build).
+    Without it the player counts the screen in points: it offers no resolution
+    above them and lets macOS scale the picture up. Returns how many objects
+    changed."""
+    n = 0
+    for o in env.objects:
+        if o.type != ClassIDType.PlayerSettings:
+            continue
+        t = o.read_typetree()
+        if not t["macRetinaSupport"]:
+            t["macRetinaSupport"] = True
+            o.save_typetree(t)
+            n += 1
+    return n
+
+
 def metal_sources(tree: dict) -> list:
     srcs = []
     for e in ub.split_entries(ms._segments(tree, 0)):
@@ -167,7 +185,7 @@ def main() -> int:
         env = UnityPy.load(src)
         objs = [o for o in env.objects if o.type == ClassIDType.Shader]
         cobjs = [o for o in env.objects if o.type == ClassIDType.ComputeShader]
-        settings = patch_build_settings(env)
+        settings = patch_build_settings(env) + patch_player_settings(env)
         if not objs and not cobjs and not settings:
             continue
         changed = 0
@@ -209,7 +227,7 @@ def main() -> int:
             manifest["files"][rel] = {"shaders": changed, "programs": fstats.programs, "failed": fstats.failed,
                                       "dropped": fstats.dropped, "build_settings": bool(settings)}
         print(f"  {rel}: {changed} shaders, {fstats.programs} programs/kernels, {fstats.failed} not converted, "
-              f"{fstats.dropped} dropped{', graphics APIs set to Metal' if settings else ''} "
+              f"{fstats.dropped} dropped{', set up for Metal and Retina' if settings else ''} "
               f"({time.time() - t0:.0f}s)", flush=True)
     manifest["errors"] = dict(sorted(total.errors.items(), key=lambda kv: -kv[1]))
     print(f"shaders: {total.programs} programs, {total.failed} not converted, {total.dropped} in geometry passes "

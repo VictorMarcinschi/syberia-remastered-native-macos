@@ -113,7 +113,7 @@ if grep -q "^  bridge:" "$OUT/translate.log" 2>/dev/null; then
 fi
 link() {
   clang++ -dynamiclib -o "$OUT/libgame_recomp.dylib" "$OBJ"/*.o "$OUT/rc_runtime.o" "$OUT/rc_eh.o" "$OUT/rc_tramp.o" "$OUT/rc_pinvoke.o" "$OUT/rc_player.o" \
-    "${ICALLS[@]}" "${NATIVE[@]}" -framework Foundation -install_name @rpath/libgame_recomp.dylib
+    "${ICALLS[@]}" "${NATIVE[@]}" -framework Foundation -framework CoreGraphics -install_name @rpath/libgame_recomp.dylib
 }
 link
 if [[ ${#ICALLS[@]} -gt 0 ]]; then
